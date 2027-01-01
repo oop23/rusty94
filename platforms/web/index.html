@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0b080e"><!--karta-->
+<title>Rusty '94 West</title>
+<link rel="icon" href="../img/ikona48.png">
+<link rel="manifest" href="../manifest.webmanifest">
+<style>
+@font-face{font-family:Gra;src:url(../css/gra.woff) format("woff");font-display:swap}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#050308;color:#d8c8ac;font:14px/22px Gra,ui-monospace,Consolas,monospace;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+canvas{position:fixed;inset:0;width:100%!important;height:100%!important;display:block;outline:0;touch-action:none;image-rendering:pixelated;visibility:hidden}
+.play canvas{visibility:visible}
+#gate{position:fixed;inset:0;overflow:auto;display:grid;place-items:center;padding:20px;background:#0b080e url(../img/mur.png);image-rendering:pixelated}
+.play #gate{display:none}
+.box{width:min(560px,100%);background:#120c18f2;border:2px solid #8a5a2c;box-shadow:0 0 0 2px #050308,0 0 0 4px #3c2536;padding:22px;text-align:center}
+.box img{width:454px;max-width:100%;image-rendering:pixelated;display:block;margin:0 auto 12px}
+p{margin:8px 0;color:#b7a68c}
+button{font:28px/32px Gra,monospace;color:#fff4ce;background:#5a0f1c;border:0;border-top:2px solid #a8283a;border-bottom:4px solid #2c060e;box-shadow:0 -2px 0 #e4b662,0 2px 0 #e4b662,-2px 0 0 #e4b662,2px 0 0 #e4b662;padding:12px 30px;margin:14px 4px 6px;cursor:pointer;min-height:60px}
+button:hover,button:focus-visible{background:#9b1c30;outline:2px solid #f6e3b8;outline-offset:2px}
+button[hidden]{display:none}
+.bar{height:20px;border:2px solid #8a5a2c;background:#050308;padding:2px;margin:14px 0 6px}
+.bar{position:relative;margin-top:112px}
+.bar[hidden]{display:none}
+.bar i::after{content:"";position:absolute;bottom:18px;left:clamp(0px,calc(var(--p,0)*1% - 56px),calc(100% - 112px));width:112px;height:96px;background:url(../img/bieg.png);animation:bieg .57s steps(8) infinite}
+@keyframes bieg{to{background-position:-896px 0}}
+.bar i{display:block;height:100%;width:0;background:repeating-linear-gradient(90deg,#c8323c 0 10px,#8c1828 10px 12px)}
+a{color:#e0a850}
+#tools{position:fixed;right:max(6px,env(safe-area-inset-right));top:max(6px,env(safe-area-inset-top));display:none;opacity:.35}
+#tools:hover,#tools:focus-within{opacity:1}
+.play #tools{display:block}
+#tools button{padding:2px 10px;min-height:32px;margin:0;font-size:14px;line-height:18px}
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0" aria-label="Rusty '94 West"></canvas>
+<div id="tools"><button id="full">[ ]</button></div>
+<main id="gate"><div class="box">
+<img src="../img/logo.png" alt="Rusty">
+<div id="say" aria-live="polite"></div>
+<div class="bar" id="bar" hidden><i></i></div>
+<button id="go"></button>
+<p><small id="hint"></small></p>
+<p><a href="../" id="back"></a></p>
+</div></main>
+<script src="web.js?@TAG@"></script>
+</body>
+</html>

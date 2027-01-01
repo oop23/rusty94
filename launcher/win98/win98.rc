@@ -1,0 +1,62 @@
+#include "../../src/version.h"
+#include <winver.h>
+#include <winuser.h>
+IDI_ICON1 ICON "../../res/rusty_icon.ico"
+1 24 "win98.manifest"
+#ifdef AUTORUN
+POSTER BITMAP "POSTER.bmp"
+POSTER2 BITMAP "POSTER2.bmp"
+ICONS BITMAP "ICONS.bmp"
+FOLDER BITMAP "FOLDER.bmp"
+SHEET BITMAP "SHEET.bmp"
+GLOBE BITMAP "GLOBE.bmp"
+#define WHAT "Rusty '94 Gold"
+#define FILE "AUTORUN.EXE"
+#elif defined(PACKAGE)
+SMALL BITMAP "SMALL.bmp"
+#define WHAT "Rusty '94 Gold Setup"
+#define FILE "PACKAGE.EXE"
+#else
+SPLASH BITMAP "SPLASH.bmp"
+MOON BITMAP "MOON.bmp"
+GAUGES BITMAP "GAUGES.bmp"
+SIDE BITMAP "SIDE.bmp"
+SIDE2 BITMAP "SIDE2.bmp"
+SIDE3 BITMAP "SIDE3.bmp"
+FOLDER BITMAP "FOLDER.bmp"
+SHIELD BITMAP "SHIELD.bmp"
+SKY BITMAP "SKY.bmp"
+KINDS BITMAP "KINDS.bmp"
+SHEET BITMAP "SHEET.bmp"
+BILL0 BITMAP "BILL0.bmp"
+BILL1 BITMAP "BILL1.bmp"
+BILL2 BITMAP "BILL2.bmp"
+BILL3 BITMAP "BILL3.bmp"
+BILL4 BITMAP "BILL4.bmp"
+#define WHAT "Rusty '94 Gold Setup"
+#define FILE "SETUP.EXE"
+#endif
+1 VERSIONINFO
+FILEVERSION RUSTY_VERSION_RC
+PRODUCTVERSION RUSTY_VERSION_RC
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", WHAT
+            VALUE "ProductName", "Rusty '94 Gold"
+            VALUE "ProductVersion", RUSTY_VERSION
+            VALUE "FileVersion", RUSTY_VERSION
+            VALUE "CompanyName", "Nightwick Classics (fan project)"
+            VALUE "OriginalFilename", FILE
+            VALUE "LegalCopyright", "Rusty (C) 1993 C-Lab. Non-commercial fan project."
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

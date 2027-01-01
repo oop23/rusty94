@@ -1,0 +1,27 @@
+// Windows executable: its icon (made from assets/rusty_icon_256.png, 16..256 px) and the name shown by the system
+#include "../src/version.h"
+#include <winver.h>
+1 ICON "rusty_icon.ico"
+1 VERSIONINFO
+FILEVERSION RUSTY_VERSION_RC
+PRODUCTVERSION RUSTY_VERSION_RC
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Rusty '94 West"
+            VALUE "ProductName", "Rusty '94 West"
+            VALUE "ProductVersion", RUSTY_VERSION
+            VALUE "FileVersion", RUSTY_VERSION
+            VALUE "OriginalFilename", "Rusty94.exe"
+            VALUE "LegalCopyright", "Rusty (C) 1993 C-Lab. Non-commercial fan project."
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

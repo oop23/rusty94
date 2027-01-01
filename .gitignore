@@ -1,0 +1,12 @@
+/build/
+/assets/
+/Rusty94
+/Rusty94.exe
+/*.dll
+/rusty_save.dat*
+/rusty_video.cfg
+/warsztat/
+__pycache__/
+*.o
+*.a
+*.sig
