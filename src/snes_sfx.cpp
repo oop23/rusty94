@@ -58,7 +58,7 @@ bool SnesSfx::loadPreencoded(int id, int rate, std::vector<uint8_t> brr) {
 }
 
 int SnesSfx::loadBrrPack(const std::string& path) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
+    std::FILE* f = std::fopen(gamedir::at(path).c_str(), "rb");
     if (!f) return -1;
     char magic[4] = {};
     uint32_t count = 0;

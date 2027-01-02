@@ -64,6 +64,14 @@ struct SpriteBank {
     // The West bosses once more with every colour turned into its opposite: a blow that lands swaps the palette for a moment, as on the NES
     SDL_Texture* negWest = nullptr;
     static inline bool negative = false;
+    bool canTurn(bool western) const { return negWest || (western && platform::traits().turnColours); }
+    bool byCard(bool western, uint8_t alpha) const { return negative && western && !negWest && alpha == 255 && platform::traits().turnColours; }      // no second sheet: the card turns them
+
+    void destroy() {
+        SDL_Texture* const all[] = { texWest, texOrig, silWest, silOrig };
+        for (int i = 0; i < 4; ++i) { bool twice = false; for (int k = 0; k < i; ++k) twice |= all[k] == all[i]; if (all[i] && !twice) SDL_DestroyTexture(all[i]); }
+        texWest = texOrig = silWest = silOrig = nullptr; frames.clear();
+    }
 
     SDL_Texture* tex(bool western) const {
         if (negative && western && negWest) return negWest;
@@ -251,6 +259,11 @@ public:
     SpriteBank page3_1L;  // Active stage enemies facing RIGHT (PC-98 PAGE3_*L convention!)
     SpriteBank page3_1R;  // Active stage enemies facing LEFT  (PC-98 PAGE3_*R convention!)
     SpriteBank page3_1M;  // Active stage Bank 5 non-directional enemies/effects (PAGE3_1M..9M!)
+    SpriteBank heroine[3];                 // who plays in that game: herself, her weapon, her joy (heroine.h)
+    bool loadSheet(SDL_Renderer* r, SpriteBank& b, const std::string& dir, const std::string& name) { return loadBank(r, b, dir, name); }   // the caller keeps it
+    bool loadHeroine(SDL_Renderer* r, const std::string& baseDir, const std::string& name);
+    std::string heroineNow_;
+    SpriteBank actors[6]; // another game's enemies, by the numbers its programs use: 2 items and blasts, 3 facing left, 4 right, 5 the rest (guest.h)
     SpriteBank boss1;     // Active stage Boss (left/primary bank)
     SpriteBank boss1R;    // Active stage Boss right-facing bank (for BOSS2..11 split banks!)
     SpriteBank boss1M;    // Active stage Boss Bank 5 misc/main bank (BOSS2_M..11_M!)
@@ -301,6 +314,11 @@ public:
     // Western sky cut-out per map cell: 0 = opaque tile, k >= 1 = slot k-1 of bg1SkyVar (32x16 west tile with
     // per-pixel alpha, tools/build_game_assets.py pixel_sky_mask). Slot 0 is a fully transparent cell.
     SDL_Texture* bg1SkyVar = nullptr;
+    // what lies far away behind the map of another game, each plane at its own pace (game.cfg: back<map>=sky, back<map>_<k>=picture,share,drift,line)
+    struct FarPlane { SDL_Texture* art; int w, h; float share, drift; int line; };
+    std::vector<FarPlane> farPlanes;
+    SDL_Color farSky{ 0, 0, 0, 255 };
+    void loadFarPlanes(SDL_Renderer* r, const std::string& baseDir, int stageNum);
     SDL_Texture* giant[4] = {};      // map 20, West: arms, wing, bats and fire of the last boss (tools/build_giant_sprites.py), the moon that burns out (tools/build_moon_eclipse.py)
     // Ultra-HiRez: the whole map converted as one picture and cut into cells (64 per row), so that no seams show
     SDL_Texture* uhrCells = nullptr;
@@ -415,6 +433,7 @@ private:
     int loadedStageNum_ = 0;
     uint32_t stageAt_ = 0, mendAt_ = 0;             // when it was read (lean::now); not before then the next try
     bool westGaps_ = false;                         // a picture of loadWestStage found no memory
+    std::string loadedCast_;
     std::string loadedEnemyBase_;
     std::string loadedBossL_, loadedBossR_, loadedBossM_;
     std::string loadedClear_, loadedGirl_;

@@ -53,7 +53,7 @@ inline const Script& script(const std::string& assetDir) {
     static bool read = false;
     if (read) return s;
     read = true;
-    std::ifstream f(assetDir + "/scripts/journal.tsv");
+    std::ifstream f(gamedir::at(assetDir + "/scripts/journal.tsv"));
     for (std::string line; std::getline(f, line);) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         std::vector<std::string> c(1);

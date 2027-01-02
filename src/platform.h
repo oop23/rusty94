@@ -23,6 +23,8 @@ struct Traits {
     bool readsPicture = true;         // the finished picture can be read back without stopping the card
     bool steadyFrames = false;        // every picture stands for one refresh, whatever the clock says between two of them
     bool shrinksPictures = false;     // fewer lines on the screen than in a 400-line picture: take the fine ones and scale them softly
+    int (*startAgain)(const char* game) = nullptr;        // runs the program anew with `--game game`, as its last thing; nullptr: no other games in the menu
+    void (*turnColours)(SDL_Renderer* r, bool on) = nullptr;  // what is drawn from `on` until the end of it appears in opposite colours, all in one layer; nullptr: a second sheet does it
     bool logoFilm = false;            // too slow to draw the logos live: play the films
     int soundRate = 48000;            // of the sound device and the mixer
     int soundBlock = 1024;            // sounds mixed at a time: more for a slow processor
@@ -69,6 +71,9 @@ bool panelTouch(const SDL_Event& e, int& x, int& y);          // a finger put do
 // The art. A pack that carries its pictures ready for the card loads them itself; nullptr: the game reads them (image_file.h)
 SDL_Texture* packedPicture(SDL_Renderer* r, const char* path, bool silhouette, int* w, int* h);
 SDL_Texture* layerPicture(SDL_Renderer* r, int w, int h, const uint8_t* dots, const uint32_t* palette);   // a plane of a backdrop, up to 2048 across, much of it empty; 256 colours (ABGR)
+// The same plane in other colours: writes into it only the dots whose colour is another one now. `runs`: length, colour, length, colour ...
+// false: not on this machine, a new plane has to be made
+bool repaintLayer(SDL_Texture* t, const uint8_t* runs, size_t n, const uint32_t* was, const uint32_t* now);
 bool pictureBack(SDL_Texture* t, std::vector<uint32_t>& px);  // the dots of a picture on the card (ABGR), where that is cheap
 // Large planes lying over one another: between the two calls only what will be seen of them needs to be drawn
 void layersBegin(SDL_Renderer* r);

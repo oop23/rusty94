@@ -47,6 +47,8 @@ float viewRatio(SDL_Renderer* r) {                           // how much taller 
 }
 void turnedView(float ratio) { if (!squareView) { C2D_ViewSave(&worldView); C2D_ViewScale(1.0f, 1.0f / ratio); squareView = true; } }
 
+constexpr SDL_BlendMode kTakeAway = (SDL_BlendMode)0x7D;        // what is there less the picture
+int turning = 0;                                                // opposite colours: 1 the pieces wait, 2 their shapes in white, 3 their colours taken away from it
 void ensureBlendMode(SDL_Renderer* r, SDL_BlendMode mode) {
     if (!r || r->activeBlend == mode) return;
     r->activeBlend = mode;
@@ -62,6 +64,8 @@ void ensureBlendMode(SDL_Renderer* r, SDL_BlendMode mode) {
         C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ONE_MINUS_SRC_ALPHA, GPU_ZERO, GPU_ONE);
     } else if (mode == SDL_BLENDMODE_INVERT) {
         C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE_MINUS_DST_COLOR, GPU_ZERO, GPU_ZERO, GPU_ONE);
+    } else if (mode == kTakeAway) {
+        C3D_AlphaBlend(GPU_BLEND_REVERSE_SUBTRACT, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
     } else if (mode == SDL_BLENDMODE_PREMUL) {
         C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA);
     } else {
@@ -189,6 +193,8 @@ struct Item { SDL_Texture* t; SDL_Rect src; SDL_FRect dst; SDL_RendererFlip flip
 std::vector<Item> items;
 bool collecting = false;
 int drawNow(SDL_Renderer* r, SDL_Texture* t, const SDL_Rect* src, const SDL_FRect* dst, double angleDeg, const SDL_FPoint* center, SDL_RendererFlip flip);
+
+std::vector<Item> turned;
 
 void findHoles(SDL_Texture* t) {
     t->any.clear(); t->full.clear();
@@ -378,6 +384,18 @@ void drawItems(SDL_Renderer* r) {
     r->drawBlend = oldFill; r->drawR = fr; r->drawG = fg; r->drawB = fb; r->drawA = fa;
     collecting = was;
 }
+}
+void N3DS_TurnColours(SDL_Renderer* r, bool on) {
+    if (!r || on == (turning != 0)) return;
+    if (on) { if (collecting) drawItems(r); turned.clear(); turning = 1; return; }
+    for (turning = 2; turning <= 3 && !turned.empty(); ++turning) {
+        C2D_Flush();
+        C2D_SetTintMode(turning == 2 ? C2D_TintSolid : C2D_TintMult);
+        for (const Item& i : turned) drawNow(r, i.t, &i.src, &i.dst, i.angle, i.hasCentre ? &i.centre : nullptr, i.flip);
+    }
+    C2D_Flush();
+    C2D_SetTintMode(C2D_TintMult);
+    turning = 0;
 }
 void N3DS_LayersBegin(SDL_Renderer*) { items.clear(); collecting = true; }
 void N3DS_LayersEnd(SDL_Renderer* r) { collecting = false; if (r) drawItems(r); }
@@ -822,6 +840,12 @@ int SDL_SetRenderDrawColor(SDL_Renderer* r, Uint8 cr, Uint8 cg, Uint8 cb, Uint8 
     return 0;
 }
 
+int SDL_GetRenderDrawColor(SDL_Renderer* r, Uint8* cr, Uint8* cg, Uint8* cb, Uint8* ca) {
+    if (!r) return -1;
+    *cr = r->drawR; *cg = r->drawG; *cb = r->drawB; *ca = r->drawA;
+    return 0;
+}
+
 int SDL_SetRenderDrawBlendMode(SDL_Renderer* r, SDL_BlendMode mode) {
     if (r) r->drawBlend = mode;
     return 0;
@@ -1006,11 +1030,11 @@ int SDL_RenderCopyExF(SDL_Renderer* r, SDL_Texture* t, const SDL_Rect* src, cons
         const float k = d.h / (float)q.h;
         d.y += (float)(a - q.y) * k; d.h = (float)(b - a) * k;
         q.h = b - a; q.y = a - t->cutTop;
-        if (!collecting) return drawNow(r, t, &q, &d, angleDeg, center, flip);
+        if (!collecting || turning) return drawNow(r, t, &q, &d, angleDeg, center, flip);
         items.push_back({ t, q, d, flip, angleDeg, center ? *center : SDL_FPoint{}, center != nullptr, false, t->blend, t->modR, t->modG, t->modB, t->modA, r->clipEnabled, r->clipRect });
         return 0;
     }
-    if (!collecting) return drawNow(r, t, src, dst, angleDeg, center, flip);
+    if (!collecting || turning) return drawNow(r, t, src, dst, angleDeg, center, flip);
     const SDL_Rect s = src ? *src : SDL_Rect{ 0, 0, t->w, t->h };
     items.push_back({ t, s, dst ? *dst : SDL_FRect{ 0.0f, 0.0f, (float)s.w, (float)s.h }, flip, angleDeg, center ? *center : SDL_FPoint{}, center != nullptr, false, t->blend, t->modR, t->modG, t->modB, t->modA, r->clipEnabled, r->clipRect });
     return 0;
@@ -1029,6 +1053,7 @@ int drawNow(SDL_Renderer* r, SDL_Texture* t, const SDL_Rect* src, const SDL_FRec
     int sw = src ? src->w : t->w;
     int sh = src ? src->h : t->h;
     if (sw <= 0 || sh <= 0) return 0;
+    if (turning == 1) { turned.push_back({ t, { sx, sy, sw, sh }, dst ? *dst : SDL_FRect{ 0.0f, 0.0f, (float)sw, (float)sh }, flip, angleDeg, center ? *center : SDL_FPoint{}, center != nullptr, false, t->blend, 255, 255, 255, 255 }); return 0; }
     if (t->fold && sx < 1024 && sx + sw > 1024 && angleDeg == 0.0) {     // over the fold: two pieces
         const SDL_FRect d = dst ? *dst : SDL_FRect{ 0.0f, 0.0f, (float)sw, (float)sh };
         const SDL_Rect a{ sx, sy, 1024 - sx, sh }, b{ 1024, sy, sx + sw - 1024, sh };
@@ -1063,7 +1088,6 @@ int drawNow(SDL_Renderer* r, SDL_Texture* t, const SDL_Rect* src, const SDL_FRec
         sub.left += e; sub.right += e; sub.top -= f; sub.bottom -= f;
     }
     if (flip & SDL_FLIP_HORIZONTAL) std::swap(sub.left, sub.right);
-    if (flip & SDL_FLIP_VERTICAL)   std::swap(sub.top, sub.bottom);
 
     C2D_Image img{ &t->c3dTex, &sub };
     C2D_DrawParams params{};
@@ -1088,12 +1112,14 @@ int drawNow(SDL_Renderer* r, SDL_Texture* t, const SDL_Rect* src, const SDL_FRec
         params.angle = 0.0f;
     }
 
-    bool needTint = (t->modR != 255 || t->modG != 255 || t->modB != 255 || t->modA != 255);
+    if (flip & SDL_FLIP_VERTICAL) params.pos.h = -params.pos.h;      // (top below bottom would mean a picture stored on its side: another piece of the sheet)
+
+    bool needTint = turning ? turning == 2 : (t->modR != 255 || t->modG != 255 || t->modB != 255 || t->modA != 255);
     C2D_ImageTint tint{};
-    if (needTint) C2D_PlainImageTint(&tint, C2D_Color32(t->modR, t->modG, t->modB, t->modA), 1.0f);
+    if (needTint) C2D_PlainImageTint(&tint, turning ? C2D_Color32(255, 255, 255, 255) : C2D_Color32(t->modR, t->modG, t->modB, t->modA), 1.0f);
 
     plainView();
-    ensureBlendMode(r, t->blend);
+    ensureBlendMode(r, turning == 2 ? SDL_BLENDMODE_BLEND : turning == 3 ? kTakeAway : t->blend);
     C2D_DrawImage(img, &params, needTint ? &tint : nullptr);
     return 0;
 }
@@ -1171,7 +1197,6 @@ int SDL_RenderGeometry(SDL_Renderer* r, SDL_Texture* t, const SDL_Vertex* verts,
         sub.top    = 1.0f - (tvMin * (float)t->h) / (float)t->pow2H - foldV;
         sub.bottom = 1.0f - (tvMax * (float)t->h) / (float)t->pow2H - foldV;
         if (flipX) std::swap(sub.left, sub.right);
-        if (flipY) std::swap(sub.top, sub.bottom);
 
         C2D_Image img{ &t->c3dTex, &sub };
         C2D_DrawParams params{};
@@ -1179,7 +1204,7 @@ int SDL_RenderGeometry(SDL_Renderer* r, SDL_Texture* t, const SDL_Vertex* verts,
         params.pos.x = cx;
         params.pos.y = cy;
         params.pos.w = w;
-        params.pos.h = h;
+        params.pos.h = flipY ? -h : h;
         params.center.x = w * 0.5f;
         params.center.y = h * 0.5f;
         params.angle = ang;

@@ -4,6 +4,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include "game_folder.h"
 
 // BRR, the packed samples of the S-DSP: 16 dots of sound in 9 bytes. UltimaChip R plays its effects from them; a machine with
 // little memory keeps the recorded effects this way too (NAME.brr, tools/pack_common.py) and unpacks them while they sound.
@@ -12,7 +13,7 @@ inline int clamp16(int v) { return v < -32768 ? -32768 : (v > 32767 ? 32767 : v)
 
 // Decode one nibble exactly like SPC_DSP::decode_brr (state p1/p2 are the doubled outputs).
 inline int decode(int nib, int shift, int filter, int p1raw, int p2raw) {
-    int s = (nib << shift) >> 1;
+    int s = (nib * (1 << shift)) >> 1;
     int p1 = p1raw, p2 = p2raw >> 1;
     if (filter >= 2) {
         s += p1; s -= p2;
@@ -74,7 +75,7 @@ struct Sound {                                                // one channel
     uint32_t rate = 0, frames = 0;
     bool empty() const { return data.empty(); }
     bool read(const std::string& path) {
-        std::FILE* f = std::fopen(path.c_str(), "rb");
+        std::FILE* f = std::fopen(gamedir::at(path).c_str(), "rb");
         if (!f) return false;
         uint32_t h[3] = {};
         bool ok = std::fread(h, 4, 3, f) == 3 && std::memcmp(h, "BRRS", 4) == 0 && h[1] >= 4000 && h[1] <= 48000 && h[2] && h[2] < 48000u * 60;

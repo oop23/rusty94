@@ -9,10 +9,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <string>
 #include <vector>
 #include "image_file.h"
+#include "game_folder.h"
 #include "loading_art.h"
 #include "platform.h"
 
@@ -39,9 +41,37 @@ inline bool lookFromSave(const std::string& save) {
     return false;
 }
 
+// Another game may bring a screen of its own, loading.dat in its folder (made by its build tool): the number of colours and the colours, then
+// for each of the seven pictures its width, height and count of bytes (two bytes, two bytes, four) and the runs. Its runners stand one
+// under another, CELS cels each; one of them is drawn by lot. A picture of no size is left out.
+inline std::vector<uint8_t> own;
+inline loading_art::Pic ownPic[7];
+inline int runner = 0;
+inline const loading_art::Pic* art() { return !own.empty() ? ownPic : west ? loading_art::kW : loading_art::kE; }
+inline void readOwn() {
+    own.clear(); runner = 0;
+    if (gamedir::now.id.empty()) return;
+    std::ifstream f(gamedir::root + "/games/" + gamedir::now.id + "/loading.dat", std::ios::binary);
+    std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (d.empty()) return;
+    size_t at = 1 + (size_t)d[0] * 3;
+    for (loading_art::Pic& k : ownPic) {
+        if (at + 8 > d.size()) return;
+        k.w = d[at] | d[at + 1] << 8; k.h = d[at + 2] | d[at + 3] << 8;
+        k.size = d[at + 4] | d[at + 5] << 8 | d[at + 6] << 16;
+        at += 8;
+        if (at + (size_t)k.size > d.size()) return;
+        k.data = (const uint8_t*)at; at += (size_t)k.size;
+    }
+    own = std::move(d);
+    for (loading_art::Pic& k : ownPic) k.data = own.data() + (size_t)k.data;
+    runner = (int)((Uint32)std::time(nullptr) % (Uint32)std::max(1, ownPic[1].h / (loading_art::CH * loading_art::CELS)));
+}
+
 inline void unpack() {
+    readOwn();
     using namespace loading_art;
-    const Pic* k = west ? kW : kE;
+    const Pic* k = art();
     for (int i = 0; i <= WORD_EN; ++i) {
         pic[i].clear(); pic[i].reserve((size_t)k[i].w * k[i].h);
         for (int b = 0; b + 1 < k[i].size; b += 2) pic[i].insert(pic[i].end(), k[i].data[b], k[i].data[b + 1]);
@@ -49,17 +79,17 @@ inline void unpack() {
     }
     // night, cold, up to the light of a candle; the East has the 4096 colours of the PC-98, the West 32768
     static const float kLight[LEVELS][3] = { { .13f, .14f, .26f }, { .24f, .23f, .36f }, { .42f, .38f, .46f }, { .66f, .57f, .54f }, { .94f, .80f, .66f }, { 1.0f, 1.0f, 1.0f } };
-    const int n = west ? (int)(sizeof kPalW / 3) : (int)(sizeof kPalE / 3), bits = west ? 5 : 4, top = (1 << bits) - 1;
+    const int n = !own.empty() ? own[0] : west ? (int)(sizeof kPalW / 3) : (int)(sizeof kPalE / 3), bits = west ? 5 : 4, top = (1 << bits) - 1;
     for (int l = 0; l < LEVELS; ++l) for (int c = 0; c < 256; ++c) {
         uint32_t v = 0xFF;
-        for (int q = 0; q < 3; ++q) v = v << 8 | (uint32_t)(c < n ? (int)std::lround((west ? kPalW : kPalE)[c][q] * kLight[l][q] * top / 255.0f) * 255 / top : 0);
+        for (int q = 0; q < 3; ++q) v = v << 8 | (uint32_t)(c < n ? (int)std::lround((!own.empty() ? own[(size_t)(1 + c * 3 + q)] : (west ? kPalW : kPalE)[c][q]) * kLight[l][q] * top / 255.0f) * 255 / top : 0);
         tone[l][c] = v;
     }
 }
 
 // `level`: a step of light for the whole picture, or below 0 the light of the place (never less than `least`)
 inline void put(int what, int at, int hgt, int dx, int dy, const std::vector<uint8_t>& light, int level, int least = 0) {
-    const auto& k = (west ? loading_art::kW : loading_art::kE)[what];
+    const auto& k = art()[what];
     const int i0 = std::max(0, -dx), i1 = std::min<int>(k.w, W - dx);
     for (int y = std::max(0, -dy); y < std::min(hgt, H - dy); ++y) {
         const uint8_t* c = &pic[what][(size_t)(at + y) * k.w];
@@ -102,19 +132,19 @@ inline void paint(int seen, float dt) {
         }
     };
     const Uint32 beat = SDL_GetTicks() / 110;
-    for (int i = 0; i < LAMPS; ++i) if (lit[i]) glow(lx[i], ly[i], 88.0f * std::min(1.0f, (now - lit[i]) * 2.2f + 0.15f) + (float)((beat * 5 + i * 3) % 4) * 2.0f);
+    for (int i = 0; i < LAMPS; ++i) if (lit[i]) glow(lx[i], ly[i], (own.empty() ? 88.0f : 150.0f) * std::min(1.0f, (now - lit[i]) * 2.2f + 0.15f) + (float)((beat * 5 + i * 3) % 4) * 2.0f);
     glow((int)x + 14, FLOOR - 50, 34.0f);                  // a little light goes with her
     std::fill(px.begin(), px.end(), 0xFF000000u);
-    for (int i = 0; i * BAY < W; ++i) put(HALL, 0, TALL, i * BAY, TOP, light, -1);
+    for (int i = 0; i * art()[HALL].w < W; ++i) put(HALL, 0, TALL, i * art()[HALL].w, TOP, light, -1);
     for (int i = 0; i < LAMPS; ++i) {
         const bool stand = i % 2;
-        const auto& k = (west ? kW : kE)[stand ? STAND : ARM];
+        const auto& k = art()[stand ? STAND : ARM];
         put(stand ? STAND : ARM, 0, k.h, lx[i] - k.w / 2, stand ? FLOOR - k.h - 2 : ly[i] + 7, light, -1, 1);
-        if (lit[i]) put(FLAME, (int)((beat + i) % 3) * 12, 12, lx[i] - 4, stand ? FLOOR - k.h - 14 : ly[i] - 5, light, LEVELS - 1);
+        if (lit[i] && art()[FLAME].h) put(FLAME, (int)((beat + i) % 3) * 12, 12, lx[i] - 4, stand ? FLOOR - k.h - 14 : ly[i] - 5, light, LEVELS - 1);
     }
     const bool stands = SDL_GetTicks() - still > 260;
-    put(RUSTY, (stands ? CELS - 1 : (int)(x / 11.0f) % (CELS - 1)) * CH, CH, (int)x - CW / 2, FLOOR - CH + 2, light, -1, 3);
-    const int word = pl ? WORD_PL : WORD_EN, ww = (west ? kW : kE)[word].w;
+    put(RUSTY, runner * CELS * CH + (stands ? CELS - 1 : (int)(x / 11.0f) % (CELS - 1)) * CH, CH, (int)x - CW / 2, FLOOR - CH + 2, light, -1, 3);
+    const int word = pl ? WORD_PL : WORD_EN, ww = art()[word].w;
     put(word, 0, 14, (W - ww) / 2 - 8, H - 24, light, LEVELS - 1);
     for (int i = 0; i < (int)(beat / 3 % 4); ++i) for (int y = 0; y < 2; ++y) for (int q = 0; q < 2; ++q) px[(size_t)(H - 15 + y) * W + (W + ww) / 2 - 8 + i * 6 + q] = 0xFFFCE8ACu;
 }

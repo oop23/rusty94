@@ -9,6 +9,7 @@
 #pragma GCC diagnostic ignored "-Wmisleading-indentation"
 #pragma GCC diagnostic ignored "-Wimplicit-fallthrough"
 #endif
+#include "game_folder.h"
 #include "../third_party/stb/stb_vorbis.c"
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
@@ -24,7 +25,7 @@ struct OggStream {
 
 bool readSongFile(const std::string& path, std::vector<uint8_t>& all) {
     all.clear();
-    std::FILE* f = std::fopen(path.c_str(), "rb");
+    std::FILE* f = std::fopen(gamedir::at(path).c_str(), "rb");
     if (!f) return false;
     std::fseek(f, 0, SEEK_END);
     const long n = std::ftell(f);

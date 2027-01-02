@@ -84,7 +84,16 @@ SDL_GameController* SDL_GameControllerFromInstanceID(SDL_JoystickID) { return &p
 void SDL_GameControllerClose(SDL_GameController*) {}
 const char* SDL_GameControllerName(SDL_GameController*) { return "Nintendo 3DS"; }
 Sint16 SDL_GameControllerGetAxis(SDL_GameController*, int a) {
-    if (a == SDL_CONTROLLER_AXIS_RIGHTY) { circlePosition c{}; irrstCstickRead(&c); return axis(-c.dy); }   // the small C stick of the New 3DS; hidScanInput keeps it fresh, 0 on the old one
+    if (a == SDL_CONTROLLER_AXIS_RIGHTY) {   // the small C stick of the New 3DS; hidScanInput keeps it fresh, 0 on the old one
+        // It does not move: it feels how hard it is pushed, and that is never the same twice. So a light push counts as the whole way
+        // at once, and only when the finger has really gone it is over.
+        circlePosition c{}; irrstCstickRead(&c);
+        static int way = 0;
+        const int up = c.dy, across = std::abs((int)c.dx);
+        if (way && up * way < 10) way = 0;
+        if (!way && std::abs(up) >= 24 && std::abs(up) * 2 > across) way = up > 0 ? 1 : -1;
+        return (Sint16)(-way * 32767);
+    }
     return a == SDL_CONTROLLER_AXIS_LEFTX ? axis(stick.dx) : a == SDL_CONTROLLER_AXIS_LEFTY ? axis(-stick.dy) : 0;
 }
 Uint8 SDL_GameControllerGetButton(SDL_GameController*, int b) {

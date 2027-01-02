@@ -1,4 +1,5 @@
 #pragma once
+#include "game_folder.h"
 // The third language as one dictionary (assets/scripts/ja.tsv: english TAB japanese). The game goes on choosing between Polish and
 // English; when Japanese is on, a text is looked up by its English just before it is measured, wrapped or drawn. So a line has one place
 // to live, and a text nobody has translated yet simply stands there in English. Numbers in a text are written # in both columns.
@@ -20,7 +21,7 @@ inline bool wide(uint32_t cp) { return cp >= 0x2E80 && cp < 0xE000 ? true : cp >
 inline bool written(const std::string& s) { for (unsigned char c : s) if (c >= 0xE3 && c <= 0xE9) return true; return false; }     // has kana or kanji
 
 inline bool load(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(gamedir::at(path), std::ios::binary);
     std::string l;
     while (std::getline(f, l)) {
         if (!l.empty() && l.back() == '\r') l.pop_back();

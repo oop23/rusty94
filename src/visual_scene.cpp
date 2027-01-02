@@ -1,5 +1,6 @@
 // VISUAL.COM scene player, see visual_scene.h.
 #include "visual_scene.h"
+#include "look.h"
 #include "image_file.h"
 #include "audio.h"
 #include <algorithm>
@@ -160,7 +161,7 @@ bool VisualScene::load(const std::string& scriptsDir, int scene, bool told) {
     *this = VisualScene{};
     scene_ = scene;
     assetsDir_ = scriptsDir.substr(0, scriptsDir.find_last_of("/\\"));
-    std::ifstream f(scriptsDir + "/visual_sc" + std::to_string(scene) + ".tsv");
+    std::ifstream f(gamedir::at(scriptsDir + "/visual_sc" + std::to_string(scene) + ".tsv"));
     if (!f) return false;
     std::string line;
     static const struct { const char* n; int op; } kNames[] = {
@@ -269,7 +270,7 @@ bool VisualScene::load(const std::string& scriptsDir, int scene, bool told) {
         }
         ops_.push_back(o);
     }
-    std::ifstream p(scriptsDir + "/visual_sc" + std::to_string(scene) + "_pl.tsv");
+    std::ifstream p(gamedir::at(scriptsDir + "/visual_sc" + std::to_string(scene) + "_pl.tsv"));
     while (p && std::getline(p, line)) {
         if (line.empty() || line[0] == '#') continue;
         auto t = splitTabs(line);
@@ -580,7 +581,7 @@ void VisualScene::update(float dt, AudioEngine& audio) {
 
 void VisualScene::loadAni(const std::string& name) {
     aniFrames_.clear(); aniTexDirty_ = true;
-    std::ifstream f(assetsDir_ + "/orig/ANI/" + name + ".bin", std::ios::binary);
+    std::ifstream f(gamedir::at(assetsDir_ + "/orig/ANI/" + name + ".bin"), std::ios::binary);
     if (!f) return;
     std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     auto w16 = [&](size_t a) { return a + 1 < d.size() ? (int)(d[a] | (d[a + 1] << 8)) : 0; };
@@ -605,7 +606,7 @@ void VisualScene::loadAni(const std::string& name) {
     // WEST overrides
     aniWest_.assign(aniFrames_.size(), AniWest{});
     aniHasWest_ = false;
-    std::ifstream m(assetsDir_ + "/west/ANI/" + name + ".meta");
+    std::ifstream m(gamedir::at(assetsDir_ + "/west/ANI/" + name + ".meta"));
     std::string line;
     while (m && std::getline(m, line)) {
         if (line.empty() || line[0] == '#') continue;
@@ -824,15 +825,15 @@ int VisualScene::drawWords(SDL_Renderer* r, const BitmapFont& font, const Words&
 void VisualScene::drawFrame(SDL_Renderer* r, int x, int y, int w, int h, bool western, uint8_t alpha) {
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     SDL_Rect bg{ x - 4, y - 4, w + 8, h + 8 };
-    SDL_SetRenderDrawColor(r, western ? 16 : 8, western ? 10 : 14, western ? 28 : 38, alpha);
+    if (western) look::pen(r, 16, 10, 28, alpha); else SDL_SetRenderDrawColor(r, 8, 14, 38, alpha);
     SDL_RenderFillRect(r, &bg);
     SDL_Rect inner{ x - 2, y - 2, w + 4, h + 4 };
     if (western) {
-        SDL_SetRenderDrawColor(r, 214, 168, 78, 255);
+        look::pen(r, 214, 168, 78, 255);
         SDL_RenderDrawRect(r, &bg);
-        SDL_SetRenderDrawColor(r, 162, 26, 44, 255);
+        look::pen(r, 162, 26, 44, 255);
         SDL_RenderDrawRect(r, &inner);
-        SDL_SetRenderDrawColor(r, 252, 224, 132, 255);
+        look::pen(r, 252, 224, 132, 255);
         SDL_Rect c[4] = { { x - 5, y - 5, 4, 4 }, { x + w + 1, y - 5, 4, 4 }, { x - 5, y + h + 1, 4, 4 }, { x + w + 1, y + h + 1, 4, 4 } };
         SDL_RenderFillRects(r, c, 4);
     } else {

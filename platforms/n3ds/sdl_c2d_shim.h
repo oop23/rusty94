@@ -214,6 +214,7 @@ struct SDL_Texture {
 
 // Between these two calls the pictures are collected; at the end only what can be seen of the large ones is drawn.
 void N3DS_LayersBegin(struct SDL_Renderer* r);
+void N3DS_TurnColours(struct SDL_Renderer* r, bool on);
 void N3DS_LayersEnd(struct SDL_Renderer* r);
 
 struct SDL_Renderer {
@@ -293,6 +294,7 @@ SDL_Texture* SDL_GetRenderTarget(SDL_Renderer* r);
 
 // Drawing
 int SDL_SetRenderDrawColor(SDL_Renderer* r, Uint8 cr, Uint8 cg, Uint8 cb, Uint8 ca);
+int SDL_GetRenderDrawColor(SDL_Renderer* r, Uint8* cr, Uint8* cg, Uint8* cb, Uint8* ca);
 int SDL_SetRenderDrawBlendMode(SDL_Renderer* r, SDL_BlendMode mode);
 int SDL_RenderClear(SDL_Renderer* r);
 int SDL_RenderFlush(SDL_Renderer* r);

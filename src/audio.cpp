@@ -57,7 +57,22 @@ const char* AudioEngine::trackName(TrackId id) const {
     }
 }
 
-const char* AudioEngine::pmdFileName(TrackId id) const {
+const char* AudioEngine::songName(TrackId id, bool polish) const {
+    for (int n = 1; ; ++n) {
+        const std::string key = "song" + std::to_string(n), l = gamedir::line(key);
+        if (l.empty()) break;
+        const size_t a = l.find('|'), b = l.find('|', a + 1);
+        const char* fn = pmdFileName(id);
+        if (!fn || a == std::string::npos || b == std::string::npos || l.compare(0, a, fn) != 0) continue;
+        static std::map<std::string, std::string> kept;                 // the callers keep the pointer
+        std::string& s = kept[key + (polish ? "p" : "e")];
+        s = polish ? l.substr(b + 1) : l.substr(a + 1, b - a - 1);
+        return s.c_str();
+    }
+    return trackName(id);
+}
+
+const char* AudioEngine::pmdFileName(TrackId id) {
     switch (id) {
         // Verified by chroma match vs the UltimaChip R / OST tracks: MUSS.M2 = Blood Soon Castle (intro act 1,
         // OP.COM sa.asm), MU02.M2 = Rusty (title theme, OP.COM sb.asm act 2 -> title screen).
@@ -109,6 +124,13 @@ bool AudioEngine::hasCdTrack(TrackId id) const {
 static const std::vector<TrackId>& album(const char* (*file)(TrackId)) {
     static const std::vector<TrackId> order = [file] {
         std::vector<std::pair<int, TrackId>> v;
+        std::vector<TrackId> own;                                       // another game has a list of its own
+        for (int n = 1; ; ++n) {
+            const std::string l = gamedir::line("song" + std::to_string(n));
+            if (l.empty()) break;
+            for (int t = 1; t < (int)TrackId::COUNT; ++t) if (const char* fn = AudioEngine::pmdFileName((TrackId)t); fn && l.compare(0, l.find('|'), fn) == 0) { own.push_back((TrackId)t); break; }
+        }
+        if (!own.empty()) return own;
         for (int t = 1; t < (int)TrackId::COUNT; ++t) {
             const char* fn = file((TrackId)t);
             if ((TrackId)t != TrackId::VISUAL5) v.push_back({ fn ? std::atoi(fn) : 1000 + t, (TrackId)t });
@@ -129,7 +151,7 @@ bool AudioEngine::hasTune(TrackId id) const {
     const int mode = musicMode();
     if (mode == 1) return hasCdTrack(id);
     const char* fn = mode == 2 ? svgmFileName(id) : pmdFileName(id);
-    return fn && std::ifstream((mode == 2 ? ucDir_ : pc98MusicDir_) + "/" + fn, std::ios::binary).good();
+    return fn && std::ifstream(gamedir::at((mode == 2 ? ucDir_ : pc98MusicDir_) + "/" + fn), std::ios::binary).good();
 }
 
 bool AudioEngine::loadWavInto(const std::string& path, WavData& dst) {
@@ -137,7 +159,7 @@ bool AudioEngine::loadWavInto(const std::string& path, WavData& dst) {
     SDL_AudioSpec spec{};
     Uint8* buf = nullptr;
     Uint32 len = 0;
-    if (SDL_LoadWAV(path.c_str(), &spec, &buf, &len) == nullptr) {
+    if (SDL_LoadWAV(gamedir::at(path).c_str(), &spec, &buf, &len) == nullptr) {
         // a pack for a small machine has the same sound as NAME.brr or NAME.ogg
         const size_t dot = path.rfind('.');
         if (dot == std::string::npos) return false;
@@ -284,12 +306,13 @@ bool AudioEngine::init(const std::string& cdAudioDir, const std::string& pc98Mus
         };
         int n = 0;
         for (const auto& e : cdEntries) {
-            const std::string full = cdAudioDir + "/" + e.file;
+            const std::string full = gamedir::at(cdAudioDir + "/" + e.file);
             if (std::FILE* f = std::fopen(full.c_str(), "rb")) { std::fclose(f); cdPath_[(int)e.id] = full; ++n; }
         }
         std::printf("[PS1 CD Audio] %d tracks in %s (Ogg Vorbis, streamed)\n", n, cdAudioDir.c_str());
         cdAny_ = n > 0;
-        const int first = cdAny_ ? platform::traits().firstMusic : 2;
+        ucAny_ = !gamedir::maps() || std::ifstream(gamedir::at(ucDir_ + "/" + svgmFileName(TrackId::STAGE1)), std::ios::binary).good();
+        const int first = cdAny_ ? platform::traits().firstMusic : ucAny_ ? 2 : 0;
         useCdMode_ = first == 1; ucMode_ = first == 2;
     }
 
@@ -353,6 +376,24 @@ bool AudioEngine::init(const std::string& cdAudioDir, const std::string& pc98Mus
     int loadedSfx = 0;
     for (const auto& e : sfxEntries) {
         if (loadSfxInto(e.path, sfxBanks_[(int)e.id])) loadedSfx++;
+    }
+    if (!gamedir::now.id.empty())
+        for (int n = 0; n < 256; ++n) {
+            char nm[16]; std::snprintf(nm, sizeof(nm), "/eff_%02X.wav", n);
+            WavData w;
+            if (!loadSfxInto(pc98SfxDir + nm, w)) break;
+            otherSfx_.push_back(std::move(w));
+        }
+    if (!otherSfx_.empty()) {   // from 0x100 on: what its heroines shout, four of each
+        otherSfx_.resize(0x100);
+        for (int n = 0; n < 64; ++n) {
+            WavData w;
+            if (!loadSfxInto(pc98SfxDir + "/voice_" + std::to_string(n / 4) + "_" + std::to_string(n % 4) + ".wav", w)) break;
+            // the disks of 1994 end most of them in the middle of a syllable: the last 40 ms die away, so that it does not snap
+            const size_t all = w.samples.size() / 2, tail = std::min<size_t>(all, 1920);
+            for (size_t i = 0; i < tail; ++i) for (int c = 0; c < 2; ++c) { int16_t& v = w.samples[(all - 1 - i) * 2 + c]; v = (int16_t)(v * (int)i / (int)tail); }
+            otherSfx_.push_back(std::move(w));
+        }
     }
     for (int b = 0; b < 12; ++b) {   // port extra: boss death cries (tools/gen_boss_death_cries.py)
         char nm[32];
@@ -592,6 +633,19 @@ void AudioEngine::shutdown() {
     }
 }
 
+// The tunes of the PC-98 were set against its effects, each to its own measure, and most came out 3 to 9 dB under the CD. Raised to
+// about -16.5 LUFS, none lowered; the calm ones of the scenes only a little. Measured over their first minute, `level ROUND1.M2=2.11`
+// in game.cfg does the same for another game.
+static float songLevel(const char* file) {
+    static const struct { const char* file; float by; } kUp[] = {
+        { "ALLMAP.M2", 1.04f }, { "BOSS2.M2", 1.15f }, { "EDGE.M2", 1.41f }, { "EMBERS.M2", 1.4f }, { "ENDING1.M2", 1.5f }, { "ENDING2.M2", 1.19f }, { "GAMEOVER.M2", 1.04f },
+        { "HERO.M2", 1.4f }, { "MU02.M2", 1.3f }, { "MUSS.M2", 1.33f }, { "ROUND1.M2", 1.5f }, { "ROUND10.M2", 1.05f }, { "ROUND2.M2", 1.62f }, { "ROUND3.M2", 1.6f },
+        { "ROUND5.M2", 1.58f }, { "ROUND5_2.M2", 1.02f }, { "ROUND6.M2", 1.16f }, { "VISUAL1.M2", 1.5f }, { "VISUAL2.M2", 1.5f }, { "_VISUAL3.M2", 1.5f }, { "VISUAL4.M2", 1.5f }, { "_VISUAL5.M2", 1.5f } };
+    if (!gamedir::now.id.empty()) { const float v = (float)std::atof(gamedir::line(std::string("level ") + file).c_str()); return v > 0.0f ? std::min(v, 3.0f) : 1.0f; }
+    for (const auto& u : kUp) if (!std::strcmp(u.file, file)) return u.by;
+    return 1.0f;
+}
+
 void AudioEngine::startPmdLocked(TrackId id) {
     if (!pmdInitialized_) return;
     if (pmdPlaying_) {
@@ -600,8 +654,8 @@ void AudioEngine::startPmdLocked(TrackId id) {
     }
     const char* fn = pmdFileName(id);
     if (!fn) return;
-    if (id == TrackId::MENU && !std::ifstream(pc98MusicDir_ + "/" + fn, std::ios::binary)) fn = pmdFileName(TrackId::TITLE);   // no version yet: the title theme stands in
-    std::string full = pc98MusicDir_ + "/" + fn;
+    if (id == TrackId::MENU && !std::ifstream(gamedir::at(pc98MusicDir_ + "/" + fn), std::ios::binary)) fn = pmdFileName(TrackId::TITLE);   // no version yet: the title theme stands in
+    std::string full = gamedir::at(pc98MusicDir_ + "/" + fn);
     std::string pcmdir = pc98MusicDir_;
     if (pmd_play(full.c_str(), const_cast<char*>(pcmdir.c_str())) == 0) {
         // The PPS file in PPSDRV (int 64h AH=4) when the song starts; its SSG rhythm part plays those samples:
@@ -622,10 +676,11 @@ void AudioEngine::startPmdLocked(TrackId id) {
                 ppsFile = std::getenv("RUSTY_ROUNDPPS") ? std::getenv("RUSTY_ROUNDPPS") : "GAMES.PPS"; break;
             default: break;
         }
-        std::string pps = pc98MusicDir_ + "/" + ppsFile;
+        std::string pps = gamedir::at(pc98MusicDir_ + "/" + ppsFile);
         if (std::getenv("RUSTY_NOPPS")) setppsuse(false);   // test: the old behaviour
         else { pps_load(const_cast<char*>(pps.c_str())); setppsuse(true); music_start(); }
         pmdPlaying_ = true;
+        pmdLevel_ = songLevel(fn);
         std::printf("[YM2608 OPNA] Playing PC-98 PMD: %s (%s)\n", fn, trackName(id));
     }
 }
@@ -835,6 +890,7 @@ bool AudioEngine::startSvgmLocked(TrackId id) {
 void AudioEngine::setMusicMode(int mode) {
     dropSong();
     if (mode == 1 && !cdAny_) mode = musicMode() == 2 ? 0 : 2;     // a package without the CD songs: UltimaChip R in their place
+    if (mode == 2 && !ucAny_) mode = 0;
     TrackId cur;
     cur = currentTrack_;                                        // only the game itself changes it: no lock to read it
     OggStream* fresh = (mode == 1 && cur != cdStreamId_) ? openCdStream(cur) : nullptr;
@@ -1207,7 +1263,28 @@ void AudioEngine::drainPendingSfxLocked() {
         if (c.kind == PendingSfxCmd::PLAY)         playSfxLocked(c.id, c.a, c.b);
         else if (c.kind == PendingSfxCmd::QUIET)   playQuietLocked(c.id, c.b, c.a);
         else if (c.kind == PendingSfxCmd::MACHINE) runMachineLocked(c.id, c.a);
+        else if (c.kind == PendingSfxCmd::OTHER)   playOtherLocked((int)c.a);
     }
+}
+
+void AudioEngine::playOther(int n) {
+    if (dev_ == 0) {
+        std::lock_guard<AudioMutex> lock(mtx_);
+        playOtherLocked(n);
+        return;
+    }
+    std::lock_guard<AudioMutex> qlock(sfxCmdMtx_);
+    if (pendingSfx_.size() < 128) pendingSfx_.push_back({ PendingSfxCmd::OTHER, SfxId::COUNT, (float)n, 1.0f });
+}
+
+void AudioEngine::playOtherLocked(int n) {
+    if (n < 0 || n >= (int)otherSfx_.size() || !otherSfx_[n].loaded) return;
+    for (auto& o : sfxPool_) if (o.fade <= 0 && o.other && (o.slot >= 0x100) == (n >= 0x100)) o.fade = kSfxFade;      // one channel for the effects of the driver, another for the voices: a blow does not cut a shout short
+    ActiveSfx s;
+    s.slot = n; s.other = s.active = true; s.extra = true; s.gain = 0.40f;
+    sfxPool_.push_back(s);
+    static const bool log = std::getenv("RUSTY_LOG_SFX") != nullptr;
+    if (log) std::fprintf(stderr, "[sfx] other %02x\n", n);
 }
 
 void AudioEngine::playSfxLocked(SfxId id, float pitchMul, float gain) {
@@ -1278,7 +1355,7 @@ void AudioEngine::playSfxLocked(SfxId id, float pitchMul, float gain) {
     s.extra = (id >= SfxId::BOSS_CRY_1 && id <= SfxId::BOSS_CRY_12) || id >= SfxId::BOOK_OPEN || id == SfxId::CLAB_BOOT || id == SfxId::OP_CLIMAX_PCM
            || id == SfxId::ADPCM_DRUM || id == SfxId::LOGO_CHIME;
     for (auto& o : sfxPool_) {
-        if (o.fade > 0 || o.extra != s.extra) continue;
+        if (o.fade > 0 || o.other || o.extra != s.extra) continue;
         if (!s.extra && s.prio < o.prio) return;   // the channel is busy with something more important
         o.fade = kSfxFade;                          // one effect at a time; a short fade so the cut does not click
     }
@@ -1382,7 +1459,7 @@ void AudioEngine::mix(int16_t* out, int frames) {
     const float loud = platform::traits().loudness;
     float bgmDuck = (duckForVoice ? 0.58f : 1.0f) * volMusic_.load();
     const float volFx = volSfx_.load();
-    constexpr float kPmdGain = 1.8f;
+    const float kPmdGain = 1.8f * pmdLevel_;
     float peak = 0.0f, minGain = 1.0f;
     const float fadeTo = fadeGain_.load() * songLevel_.load();
     if (fadeSnap_.exchange(false)) fadeNow_ = fadeTo;
@@ -1418,7 +1495,7 @@ void AudioEngine::mix(int16_t* out, int frames) {
         float fl = 0.0f, fr = 0.0f;   // effects bus
         for (auto& s : sfxPool_) {
             if (!s.active) continue;
-            const WavData& w = s.cd ? sfxCdBanks_[s.slot] : sfxBanks_[s.slot];
+            const WavData& w = s.other ? otherSfx_[s.slot] : s.cd ? sfxCdBanks_[s.slot] : sfxBanks_[s.slot];
             const auto& buf = w.samples;
             if (int v; !w.packed.empty()) {
                 if (!s.packed.next(w.packed, brr::stepOf(w.packed, (int)SR), v)) { s.active = false; continue; }

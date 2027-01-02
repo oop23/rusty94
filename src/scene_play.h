@@ -43,7 +43,7 @@ constexpr int HIGH = 8, MID = 52, PW = 640, PH = 296, BOX = 312;
 
 // What is seen and what happens, read from the file of a scene.
 bool Game::readScene(const std::string& name) {
-    std::ifstream f(assetDir_ + "/scripts/scenes/" + name + ".tsv");
+    std::ifstream f(gamedir::at(assetDir_ + "/scripts/scenes/" + name + ".tsv"));
     if (!f) return false;
     closeScene();
     scTitle_ = name == "title";
@@ -130,7 +130,7 @@ void Game::readAheadForRound() {
     int next = 0;
     auto scene = [&](const std::string& name) {                       // the pictures of a scene of the West
         if (!westernMode_ || origPhysics_) return;
-        std::ifstream f(assetDir_ + "/scripts/scenes/" + name + ".tsv");
+        std::ifstream f(gamedir::at(assetDir_ + "/scripts/scenes/" + name + ".tsv"));
         std::vector<std::string> seen;
         for (std::string line; std::getline(f, line);) {
             const auto c = scn::fields(line);
@@ -177,7 +177,7 @@ void Game::drawTitleScene() {
 bool Game::openScene(const std::string& name, int nextMap, GameState back) {
     if (!westernMode_ || origPhysics_) return false;        // of the Western edition only: the Eastern one and the PC-98 rules keep the way of 1993
     if (!readScene(name)) { closeScene(); return false; }
-    std::ifstream tf(assetDir_ + "/scripts/scenes/thoughts.tsv");
+    std::ifstream tf(gamedir::at(assetDir_ + "/scripts/scenes/thoughts.tsv"));
     for (std::string line; std::getline(tf, line);) {
         const auto c = scn::fields(line);
         if (c[0] == "THINK" && c.size() >= 4) scThink_.push_back({ 'S', c[1], 0.0f, 0.0f, { c[3], c[2] } });       // pose: the conditions
@@ -557,8 +557,8 @@ void Game::renderCampMenu() {
         const bool sel = i == pg.cursor;
         const SDL_Rect cell{ X + i % cols * cw, y0 + i / cols * 19, cw - 6, 17 };
         menuHits_.push_back({ cell, i });
-        if (sel) { SDL_SetRenderDrawColor(r_, 60, 40, 24, 255); SDL_RenderFillRect(r_, &cell); }
-        const SDL_Color col = sel ? SDL_Color{ 255, 224, 98, 255 } : SDL_Color{ 214, 214, 230, 255 };
+        if (sel) { look::pen(r_, 60, 40, 24, 255); SDL_RenderFillRect(r_, &cell); }
+        const SDL_Color col = sel ? look::ink(255, 224, 98) : SDL_Color{ 214, 214, 230, 255 };
         if (sel) assets_.font.drawText(r_, "\u25BA", cell.x + 3, cell.y + 3, col);
         assets_.font.drawText(r_, it.label ? it.label() : "", cell.x + 16, cell.y + 3, col);
         if (it.value) {

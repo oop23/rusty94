@@ -22,6 +22,7 @@ const Traits& traits() {
         a.window = false;
         a.keepsAllArt = false;
         a.oneEdition = a.twoScreens = a.coarseEffects = true;
+        a.turnColours = N3DS_TurnColours;
         a.soundRate = 44100;
         a.soundBlock = 2048;
         a.loudness = 1.4f;
@@ -214,6 +215,7 @@ SDL_Texture* layerPicture(SDL_Renderer* r, int w, int h, const uint8_t* dots, co
 bool pictureBack(SDL_Texture* t, std::vector<uint32_t>& px) { return N3DS_ReadTexture(t, px); }
 void layersBegin(SDL_Renderer* r) { N3DS_LayersBegin(r); }
 void layersEnd(SDL_Renderer* r) { N3DS_LayersEnd(r); }
+bool repaintLayer(SDL_Texture*, const uint8_t*, size_t, const uint32_t*, const uint32_t*) { return false; }
 bool swapLast(SDL_Texture* was, SDL_Texture* now, const SDL_FRect& at) { return N3DS_SwapLast(was, now, at); }
 
 std::FILE* pipeTo(const char*) { return nullptr; }

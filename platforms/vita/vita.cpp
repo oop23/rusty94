@@ -23,6 +23,7 @@ const Traits& traits() {
         Traits a;
         a.keyboard = false;
         a.window = false;
+        planesInPlace = true;
         a.mapTap = true;
         a.keepsAllArt = false;
         a.writesBehind = true;

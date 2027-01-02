@@ -205,12 +205,12 @@ void Game::renderSoundTestSmall() {
     const bool pl = lang_ == Lang::PL;
     const SDL_Color gold{ 255, 216, 128, 255 }, foot{ 176, 150, 110, 255 };
     const SDL_Rect all{ 0, 0, W, H }, box{ 4, 2, W - 8, 236 };
-    SDL_SetRenderDrawColor(r_, 10, 8, 22, 255); SDL_RenderFillRect(r_, &all);
-    SDL_SetRenderDrawColor(r_, 196, 152, 74, 255); SDL_RenderDrawRect(r_, &box);
+    look::pen(r_, 10, 8, 22, 255); SDL_RenderFillRect(r_, &all);
+    look::pen(r_, 196, 152, 74, 255); SDL_RenderDrawRect(r_, &box);
     assets_.font.drawText(r_, pl ? "TEST DŹWIĘKU" : "SOUND TEST", 12, 6, gold, 1, false);
     const std::string md = std::string("◄ ") + audio_.musicModeShort() + " ►";
     assets_.font.drawText(r_, md, W - 12 - assets_.font.measureWidth(md), 6, { 168, 222, 255, 255 }, 1, false);
-    SDL_SetRenderDrawColor(r_, 92, 66, 34, 255);
+    look::pen(r_, 92, 66, 34, 255);
     for (int y : { 23, 123, 219 }) SDL_RenderDrawLine(r_, 8, y, W - 9, y);
     constexpr int SHOWN = 6;
     const int N = AudioEngine::albumSize();
@@ -219,12 +219,12 @@ void Game::renderSoundTestSmall() {
         const int i = from + row, y = 27 + row * 16;
         const TrackId tid = AudioEngine::albumTrack(i);
         const bool sel = i == soundTestCursor_, playing = audio_.currentTrack() == tid;
-        if (sel) { const SDL_Rect hl{ 8, y - 1, W - 16, 16 }; SDL_SetRenderDrawColor(r_, 60, 40, 24, 255); SDL_RenderFillRect(r_, &hl); }
-        const SDL_Color col = playing ? SDL_Color{ 120, 255, 160, 255 } : sel ? SDL_Color{ 255, 224, 98, 255 } : SDL_Color{ 214, 214, 230, 255 };
+        if (sel) { const SDL_Rect hl{ 8, y - 1, W - 16, 16 }; look::pen(r_, 60, 40, 24, 255); SDL_RenderFillRect(r_, &hl); }
+        const SDL_Color col = playing ? SDL_Color{ 120, 255, 160, 255 } : sel ? look::ink(255, 224, 98) : SDL_Color{ 214, 214, 230, 255 };
         char num[16]; std::snprintf(num, sizeof(num), "%02d", i + 1);
         if (sel) assets_.font.drawText(r_, "►", 12, y, col, 1, false);
         assets_.font.drawText(r_, num, 26, y, col, 1, false);
-        assets_.font.drawText(r_, audio_.trackName(tid), 52, y, col, 1, false);
+        assets_.font.drawText(r_, audio_.songName(tid, lang_ == Lang::PL), 52, y, col, 1, false);
         if (playing) assets_.font.drawText(r_, "♪", W - 24, y, col, 1, false);
     }
     assets_.font.drawText(r_, okKey() + (pl ? ": ODTWÓRZ  ◄ ►: MUZYKA  " : ": PLAY   ◄ ►: MUSIC   ") + backKey() + (pl ? ": WSTECZ" : ": BACK"), W / 2, 221, foot, 1, true);
@@ -251,40 +251,40 @@ void Game::renderMenuSmall(int centreX, int y0, int width, bool anchorBottom, bo
     const SDL_Color gold{ 255, 224, 98, 255 };
     SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
     const SDL_Rect box{ x0, top, width, h }, inner{ x0 + 3, top + 3, width - 6, h - 6 };
-    SDL_SetRenderDrawColor(r_, 10, 8, 22, 248); SDL_RenderFillRect(r_, &box);
-    SDL_SetRenderDrawColor(r_, 196, 152, 74, 255); SDL_RenderDrawRect(r_, &box);
-    SDL_SetRenderDrawColor(r_, 92, 66, 34, 255); SDL_RenderDrawRect(r_, &inner);
+    look::pen(r_, 10, 8, 22, 248); SDL_RenderFillRect(r_, &box);
+    look::pen(r_, 196, 152, 74, 255); SDL_RenderDrawRect(r_, &box);
+    look::pen(r_, 92, 66, 34, 255); SDL_RenderDrawRect(r_, &inner);
     if (!title.empty()) {
         assets_.font.drawText(r_, title, centreX, top + 7, { 255, 216, 128, 255 }, 1, true);
         if (first > 0) assets_.font.drawText(r_, "▲", x1 - 18, top + 7, gold, 1, false);
         if (first + shown < n) assets_.font.drawText(r_, "▼", x1 - 30, top + 7, gold, 1, false);
-        SDL_SetRenderDrawColor(r_, 92, 66, 34, 255);
+        look::pen(r_, 92, 66, 34, 255);
         SDL_RenderDrawLine(r_, x0 + 12, top + 23, x1 - 12, top + 23);
     }
     int y = top + head + 1;
     for (int i = first; i < first + shown; ++i, y += rowH) {
         const MenuItem& it = pg.items[(size_t)i];
         const bool sel = i == pg.cursor;
-        if (sel) { const SDL_Rect hl{ x0 + 8, y - 2, width - 16, rowH - 1 }; SDL_SetRenderDrawColor(r_, 60, 40, 24, 255); SDL_RenderFillRect(r_, &hl); }
+        if (sel) { const SDL_Rect hl{ x0 + 8, y - 2, width - 16, rowH - 1 }; look::pen(r_, 60, 40, 24, 255); SDL_RenderFillRect(r_, &hl); }
         if (pg.drawRow) { pg.drawRow(i, x0 + 8, y - 2, width - 16, sel); continue; }
-        const SDL_Color col = sel ? gold : SDL_Color{ 214, 214, 230, 255 };
+        const SDL_Color col = it.off ? SDL_Color{ 104, 100, 116, 255 } : sel ? gold : SDL_Color{ 214, 214, 230, 255 };
         if (sel) assets_.font.drawText(r_, "►", x0 + 12, y, col, 1, false);
         assets_.font.drawText(r_, it.label ? it.label() : "", x0 + 24, y, col, 1, false);
         if (!it.value) continue;
         std::string v = it.value();
-        if (sel && it.change) v = "◄ " + v + " ►";
+        if (sel && it.change && !it.off) v = "◄ " + v + " ►";
         if (it.bar) {
             const int bw = 56, bx = x1 - 76 - bw, by = y + 4, on = (int)std::lround(std::clamp(it.bar(), 0.0f, 1.0f) * bw);
             const SDL_Rect all{ bx, by, bw, 5 }, lit{ bx, by, on, 5 }, knob{ bx + on - 2, by - 2, 4, 9 };
-            SDL_SetRenderDrawColor(r_, 58, 48, 58, 255); SDL_RenderFillRect(r_, &all);
-            if (sel) SDL_SetRenderDrawColor(r_, 206, 148, 58, 255); else SDL_SetRenderDrawColor(r_, 128, 104, 82, 255);
+            look::pen(r_, 58, 48, 58, 255); SDL_RenderFillRect(r_, &all);
+            if (sel) look::pen(r_, 206, 148, 58, 255); else look::pen(r_, 128, 104, 82, 255);
             SDL_RenderFillRect(r_, &lit);
             SDL_SetRenderDrawColor(r_, col.r, col.g, col.b, 255); SDL_RenderFillRect(r_, &knob);
         }
         assets_.font.drawText(r_, v, x1 - 12 - assets_.font.measureWidth(v), y, col, 1, false);
     }
     if (!showBar || n == 0) return;
-    SDL_SetRenderDrawColor(r_, 92, 66, 34, 255);
+    look::pen(r_, 92, 66, 34, 255);
     SDL_RenderDrawLine(r_, x0 + 12, y + 2, x1 - 12, y + 2);
     const MenuItem& cur = pg.items[(size_t)std::clamp(pg.cursor, 0, n - 1)];
     if (cur.help) assets_.font.drawText(r_, cutTo(cur.help(), (width - 16) / 8, "."), centreX, y + 6, { 150, 172, 214, 255 }, 1, true);
@@ -303,7 +303,7 @@ void Game::renderFootSmall(const std::vector<std::string>& lines, int gold) {
     int y = H - 3 - h;
     const SDL_Rect box{ 4, y, W - 8, h };
     SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(r_, 12, 8, 24, 228); SDL_RenderFillRect(r_, &box);
+    look::pen(r_, 12, 8, 24, 228); SDL_RenderFillRect(r_, &box);
     SDL_SetRenderDrawColor(r_, 208, 166, 82, 255); SDL_RenderDrawRect(r_, &box);
     for (const Row& r : rows) { f.drawText(r_, r.s, W / 2, y + 5, r.gold ? SDL_Color{ 255, 224, 110, 255 } : SDL_Color{ 226, 222, 236, 255 }, 1, true); y += 15; }
 }
@@ -330,11 +330,11 @@ void Game::renderCampMenuSmall() {
         const MenuItem& it = pg.items[i];
         const bool sel = i == pg.cursor;
         const SDL_Rect cell{ 7 + i % cols * cw, y0 + 2 + i / cols * 16, cw - 2, 16 };
-        if (sel) { SDL_SetRenderDrawColor(r_, 60, 40, 24, 255); SDL_RenderFillRect(r_, &cell); }
-        const SDL_Color col = sel ? SDL_Color{ 255, 224, 98, 255 } : SDL_Color{ 214, 214, 230, 255 };
+        if (sel) { look::pen(r_, 60, 40, 24, 255); SDL_RenderFillRect(r_, &cell); }
+        const SDL_Color col = it.off ? SDL_Color{ 104, 100, 116, 255 } : sel ? look::ink(255, 224, 98) : SDL_Color{ 214, 214, 230, 255 };
         f.drawText(r_, it.label ? it.label() : "", cell.x + 5, cell.y + 1, col);
         if (it.value) {
-            const std::string v = sel && it.change ? "\u25C4 " + it.value() + " \u25BA" : it.value();
+            const std::string v = sel && it.change && !it.off ? "\u25C4 " + it.value() + " \u25BA" : it.value();
             f.drawText(r_, v, cell.x + cell.w - 3 - f.measureWidth(v), cell.y + 1, col);
         }
     }

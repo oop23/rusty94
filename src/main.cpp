@@ -47,10 +47,12 @@ int main(int argc, char** argv) {
     bool godMode = false;
     struct StageShot { int stage; int frames; std::string path; };
     std::vector<StageShot> stageShots; // --shot-stage <map 1..20> <frames @60Hz> <out.bmp> (repeatable)
+    std::string firstGame;
     std::string recordOpening;         // --record-opening <out.mkv>: whole opening at 60 Hz, 30 fps video via ffmpeg
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--record-opening") == 0 && i + 1 < argc) { recordOpening = argv[++i]; smokeTest = true; continue; }
         if (std::strcmp(argv[i], "--smoke-test") == 0) smokeTest = true;
+        else if (std::strcmp(argv[i], "--game") == 0 && i + 1 < argc) firstGame = argv[++i];       // a folder in assets/games
         else if (std::strcmp(argv[i], "--god") == 0) godMode = true;
         else if (std::strcmp(argv[i], "--shot-stage") == 0 && i + 3 < argc) {
             stageShots.push_back({ std::atoi(argv[i + 1]), std::atoi(argv[i + 2]), argv[i + 3] });
@@ -74,6 +76,8 @@ int main(int argc, char** argv) {
     platform::enterDataFolder();
     const platform::Traits& machine = platform::traits();
     const bool touch = machine.touch;
+    gamedir::root = machine.dataFolder;
+    if (!gamedir::choose(firstGame)) std::fprintf(stderr, "no game %s\n", firstGame.c_str());
     if ((touch || machine.mapTap || machine.window) && !smokeTest) SDL_SetEventFilter(ownFilter, nullptr);
 
     // Crisp nearest-neighbor pixel-art scaling (true 90s 16-bit SNES/PS1 clarity!)
@@ -84,7 +88,7 @@ int main(int argc, char** argv) {
     int winH = smokeTest ? 480 : machine.windowH;
 
     SDL_Window* win = SDL_CreateWindow(
-        "Rusty '94 West",
+        gamedir::now.id.empty() ? "Rusty '94 West" : gamedir::now.title.c_str(),
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         winW, winH, winFlags
     );
@@ -124,7 +128,7 @@ int main(int argc, char** argv) {
         return platform::finish(1);
     }
 
-    const std::unique_ptr<Game> owned(new Game);   // hundreds of kilobytes: too much for the stack of a console
+    std::unique_ptr<Game> owned(new Game);         // hundreds of kilobytes: too much for the stack of a console
     Game& game = *owned;
     if (touch) game.touchEnable(true);
     if (!game.init(ren, machine.dataFolder, machine.dataFolder + std::string("/cd_audio"), smokeTest)) {
@@ -220,6 +224,8 @@ int main(int argc, char** argv) {
                 else if (sh.stage == -19) game.setStateForTest(GameState::BOOT_COPYRIGHT);
                 else if (sh.stage == -16) game.setStateForTest(GameState::BOOT_NIGHTWICK);
                 else if (sh.stage == -17) game.setStateForTest(GameState::BOOT_WESTGATE);
+                else if (sh.stage == -42 || sh.stage == -43) game.startShow(sh.stage == -42 ? "OP" : "ED");      // the scenes of another game
+                else if (sh.stage == -41) game.chooseHeroine();
                 else if (sh.stage == -18) game.setStateForTest(GameState::BOOT_LOGO);
                 else if (sh.stage == -15) {   // test: RUSTY_SOUNDTEST="track,mode" (mode 0 FM, 1 CD, 2 UltimaChip R)
                     int tr = 5, md = 2;
@@ -275,6 +281,7 @@ int main(int argc, char** argv) {
                 const int holdFrom = hf ? std::atoi(hf) : 0;
                 const int holdMask = std::getenv("RUSTY_HOLD") ? std::atoi(std::getenv("RUSTY_HOLD")) : 0;
                 if (holdFrom > 0) game.setTestHoldForTest(0);
+                const std::vector<int> upAt = parseList(std::getenv("RUSTY_UP_AT"));       // test: a short press of UP at frames
                 // test: RUSTY_TICKMODE = one 14.1 Hz logic tick per frame; RUSTY_DEMO = JO demo-format input (DIAG.IN:
                 // a nonzero key byte is one tick, 00 n = n idle ticks, FF = end; 1 up 2 down 4 left 8 right 0x10 jump
                 // 0x20 attack); RUSTY_DEMO_FROM = frame the script starts; RUSTY_OBJLOG = per-tick state log.
@@ -319,6 +326,7 @@ int main(int argc, char** argv) {
                     for (int f : subAt) if (f == i) game.subForTest();
                     for (int f : jumpAt) if (f == i) game.jumpForTest();
                     for (int f : dashAt) if (f == i) game.dashForTest();
+                    for (int f : upAt) { if (f == i) game.setTestHoldForTest(holdMask | 4); if (f + 4 == i) game.setTestHoldForTest(holdMask); }
                     if (warpFrame > 0 && i == warpFrame) doWarp();
                     if (holdFrom > 0 && i == holdFrom) game.setTestHoldForTest(holdMask);
                     if (const char* hu = std::getenv("RUSTY_HOLD_UNTIL")) if (i == std::atoi(hu)) game.setTestHoldForTest(0);   // test: release at frame N
@@ -523,6 +531,11 @@ int main(int argc, char** argv) {
     { float mb; platform::usage(cpuPrev, mb); }
 
     platform::run([&] {
+        if (const char* sw = std::getenv("RUSTY_SWAP")) {          // test: "60:totsugeki": after so many frames that game is chosen
+            static int left = std::atoi(sw);
+            if (--left == 0) if (const char* id = std::strchr(sw, ':'); id && gamedir::now.id != id + 1) game.changeGame(id + 1);
+            if (left == -60) { std::printf("[Swap] in \"%s\"\n", gamedir::now.id.c_str()); return false; }
+        }
         if (game.shouldQuit()) return false;
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
@@ -582,10 +595,16 @@ int main(int argc, char** argv) {
         return true;
     });
 
+    // another game was chosen: everything of this one is put away first, then the program starts again with the other
+    const std::string* other = game.otherGame();
+    const std::string next = other ? *other : std::string();
+    const bool again = other != nullptr;
     game.shutdown();
+    owned.reset();
     userfile::flush();
     SDL_DestroyRenderer(ren);
     SDL_DestroyWindow(win);
     SDL_Quit();
+    if (again) return platform::finish(machine.startAgain(next.c_str()));
     return platform::finish(0);
 }

@@ -188,6 +188,7 @@ public:
     void setMusicMode(int mode);
     void wantMusic(int mode) { setMusicMode(mode == 1 && !cdAny_ ? 2 : mode); }   // as a save or the installer says; without the CD songs UltimaChip R, whatever played before
     int musicMode() const { return ucMode_.load() ? 2 : (useCdMode_.load() ? 1 : 0); }
+    bool musicThere(int mode) const { return mode == 0 || (mode == 1 ? cdAny_ : ucAny_); }   // has this game songs of that kind?
     void cycleMusicMode() { setMusicMode((musicMode() + 1) % 3); }   // FM -> CD -> UltimaChip R
     const char* musicModeShort() const { int m = musicMode(); return m == 2 ? "ULTIMACHIP R" : (m == 1 ? "CD" : "YM2608"); }
     // Sound effect engine (port option): 0 = AUTO (CD or UltimaChip R music -> S-DSP effects, PC-98 music -> PC-98 effects),
@@ -209,13 +210,15 @@ public:
     bool isFallbackFm() const { return useCdMode_.load() && !activeUsingCd_.load() && currentTrack_ != TrackId::NONE; }
     TrackId currentTrack() const { return currentTrack_; }
     const char* trackName(TrackId id) const;
-    const char* pmdFileName(TrackId id) const;
+    const char* songName(TrackId id, bool polish) const;      // the same for the player: another game names its tunes in game.cfg (song1=FILE|name|name)
+    static const char* pmdFileName(TrackId id);
     bool hasCdTrack(TrackId id) const;
     static int albumSize();
     static TrackId albumTrack(int i); // the songs in the order of the album, 0 is number 1: the list of the Sound Test
     bool hasTune(TrackId id) const;   // is there a file of this tune for the music mode in use?
 
     void playSfx(SfxId id, float pitchMul = 1.0f, float gain = 1.0f);
+    void playOther(int n);      // effect n of the sound driver of another game (sfx_pc98/eff_NN.wav), the same in every mode
     void playQuiet(SfxId id, float gain, float pitchMul = 1.0f);   // UltimaChip R: on the voices no effect uses
     void runMachine(SfxId loop, float gain);   // UltimaChip R: call every frame while it moves
     void playVoice(int voiceId);   // Real PC-98 VOICES.PPL SSGPCM dubbing clip (0..36)!
@@ -257,6 +260,7 @@ private:
         bool extra = false;   // port additions (boss cries, jingles) on a channel of their own
         int fade = 0;         // > 0: cut off by another effect, this many frames of fade left
         bool cd = false;   // CD mode: the AI-restored take (sfxCdBanks_)
+        bool other = false;   // slot counts in otherSfx_
     };
 
     static void SDLCALL audioCallback(void* userdata, Uint8* stream, int len);
@@ -311,7 +315,7 @@ struct AudioMutex {      // SDL's own: std::mutex is not to be had on every mach
     AudioMutex mtx_;
     AudioMutex sfxCmdMtx_;
     struct PendingSfxCmd {
-        enum Kind : uint8_t { PLAY = 0, QUIET = 1, MACHINE = 2 } kind = PLAY;
+        enum Kind : uint8_t { PLAY = 0, QUIET = 1, MACHINE = 2, OTHER = 3 } kind = PLAY;
         SfxId id = SfxId::WHIP;
         float a = 1.0f;   // pitchMul (PLAY/QUIET) or gain (MACHINE)
         float b = 1.0f;   // gain (QUIET)
@@ -326,6 +330,8 @@ struct AudioMutex {      // SDL's own: std::mutex is not to be had on every mach
     std::string pc98MusicDir_;
     std::string voicesDir_;
     WavData sfxBanks_[(int)SfxId::COUNT];
+    std::vector<WavData> otherSfx_;            // effects of another game by the number its programs call them by
+    void playOtherLocked(int n);
     WavData activeVoice_;
     size_t voiceCursor_ = 0;
     std::atomic<bool> voicePlaying_{false};
@@ -342,8 +348,9 @@ struct AudioMutex {      // SDL's own: std::mutex is not to be had on every mach
     float fadeNow_ = 1.0f;                   // the gain of the last sample (audio thread)
     bool pmdInitialized_ = false;
     bool pmdPlaying_ = false;
+    float pmdLevel_ = 1.0f;          // what this tune needs to be as loud as the others (songLevel)
 
-    bool cdAny_ = true;
+    bool cdAny_ = true, ucAny_ = true;
     mutable std::atomic<int> cdWait_{0};         // a CD song still on its way (platform::Traits::fetched): silence until it is here
     std::atomic<bool> useCdMode_{true};
     std::atomic<bool> ucMode_{false};

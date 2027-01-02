@@ -137,38 +137,32 @@ struct GiantShow {
             if (ay == by || ax == bx) { const SDL_Rect q{ std::min(ax, bx), std::min(ay, by), std::abs(ax - bx) + 1, std::abs(ay - by) + 1 }; SDL_RenderFillRect(r, &q); }
             else SDL_RenderDrawLine(r, ax, ay, bx, by);
         }
+        void quad(SDL_FPoint a, SDL_FPoint b, SDL_FPoint c, SDL_FPoint d, int corners = 6) const {       // in the colour of the pen; 3 corners: a triangle
+            SDL_Color q; SDL_GetRenderDrawColor(r, &q.r, &q.g, &q.b, &q.a);
+            const SDL_Vertex v[4] = { { a, q, {} }, { b, q, {} }, { c, q, {} }, { d, q, {} } };
+            static const int k[6] = { 0, 1, 2, 2, 1, 3 };
+            SDL_RenderGeometry(r, nullptr, v, 4, k, corners);
+        }
         void thick(float x0, float y0, float x1, float y1, int w) const {
             const bool flat = std::fabs(x1 - x0) > std::fabs(y1 - y0);
             if (w > 0 && x0 != x1 && y0 != y1) {             // a slanting bar: dot by dot along its longer way, sent to the card in one piece
                 const float k = tall ? 1.0f : 0.5f; y0 *= k; y1 *= k;
                 if (flat ? x0 > x1 : y0 > y1) { std::swap(x0, x1); std::swap(y0, y1); }
-                SDL_Rect row[1000]; int n = 0;
-                const float from = flat ? x0 : y0, to = flat ? x1 : y1; const int hi = std::min(flat ? 900 : 990, (int)std::lround(to)), half = flat && !tall ? w / 2 : w;
-                for (int i = std::max(-8, (int)std::lround(from)); i <= hi && n < 1000; ++i) {
-                    const float u = std::clamp((i - from) / std::max(0.01f, to - from), 0.0f, 1.0f); const int o = (int)std::lround(std::clamp(flat ? y0 + (y1 - y0) * u : x0 + (x1 - x0) * u, -2000.0f, 3000.0f));
-                    row[n++] = flat ? SDL_Rect{ i, o - half, 1, 2 * half + 1 } : SDL_Rect{ o - w, i, 2 * w + 1, 1 };
-                }
-                if (n) SDL_RenderFillRects(r, row, n);
+                const float from = flat ? x0 : y0, to = flat ? x1 : y1;
+                // one slanting piece over the very dots a bar of single ones would have: those were hundreds for each bar (T317, T319)
+                const float a = std::max(-8.0f, (float)std::lround(from)), b = std::min(flat ? 900.0f : 990.0f, (float)std::lround(to)) + 1.0f, slope = (flat ? y1 - y0 : x1 - x0) / std::max(0.01f, to - from);
+                if (b <= a) return;
+                const float at0 = (flat ? y0 : x0) + (a - 0.5f - from) * slope + 0.5f, at1 = at0 + (b - a) * slope, h = (flat && !tall ? w / 2 : w) + 0.5f;
+                if (flat) quad({ a, at0 - h }, { a, at0 + h }, { b, at1 - h }, { b, at1 + h }); else quad({ at0 - h, a }, { at0 + h, a }, { at1 - h, b }, { at1 + h, b });
                 return;
             }
             for (int k = -w; k <= w; ++k) flat ? line(x0, y0 + k, x1, y1 + k) : line(x0 + k, y0, x1 + k, y1);
         }
     };
 
-    static void fill(const Pen& pen, P2 a, P2 b, P2 c, int step = 1) {           // a flat triangle, line by line
-        if (a.y > b.y) std::swap(a, b);
-        if (b.y > c.y) std::swap(b, c);
-        if (a.y > b.y) std::swap(a, b);
-        const int y0 = std::max(0, (int)std::ceil(a.y)), y1 = std::min(960, (int)std::floor(c.y));
-        if (!pen.tall) step *= 2;
-        SDL_Rect row[1000]; int n = 0;
-        for (int y = y0 + (step - y0 % step) % step; y <= y1; y += step) {
-            const float u = (y - a.y) / std::max(0.01f, c.y - a.y), l = a.x + (c.x - a.x) * u;
-            const float r = y < b.y ? a.x + (b.x - a.x) * (y - a.y) / std::max(0.01f, b.y - a.y) : b.x + (c.x - b.x) * (y - b.y) / std::max(0.01f, c.y - b.y);
-            const int x0 = std::clamp((int)std::lround(std::min(l, r)), -8, 900), x1 = std::clamp((int)std::lround(std::max(l, r)), -8, 900);
-            if (n < 1000 && x1 > x0) row[n++] = { x0, pen.tall ? y : y / 2, x1 - x0 + 1, 1 };
-        }
-        if (n) SDL_RenderFillRects(pen.r, row, n);
+    static void fill(const Pen& pen, P2 a, P2 b, P2 c) {                          // a flat triangle
+        const float k = pen.tall ? 1.0f : 0.5f;
+        pen.quad({ a.x + 0.5f, a.y * k + 0.5f }, { b.x + 0.5f, b.y * k + 0.5f }, { c.x + 0.5f, c.y * k + 0.5f }, {}, 3);
     }
 
     void strike(float x0, float x1, float yTop, float yEnd) {                  // a bolt of the storm behind him

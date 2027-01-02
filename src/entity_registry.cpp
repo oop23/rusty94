@@ -1,4 +1,5 @@
 #include "entity_registry.h"
+#include "game_folder.h"
 #include <algorithm>
 
 const int EntityRegistry::STORY2_LIGHTNING_INTERVALS[10] = {
@@ -152,6 +153,7 @@ int EntityRegistry::nextMapAfter(int mapNum) {
 
 // HUD label "5-2" / "3": round number, plus the map's place inside a round that has several maps.
 std::string EntityRegistry::mapLabel(int mapNum) {
+    if (const std::string own = gamedir::line("label" + std::to_string(mapNum)); !own.empty()) return own;
     const StageFlowEntry& e = kStageFlow[std::clamp(mapNum, 1, 20)];
     int maps = 0;
     for (int m = 1; m <= 20; ++m) maps += kStageFlow[m].actNum == e.actNum;
@@ -160,5 +162,5 @@ std::string EntityRegistry::mapLabel(int mapNum) {
 
 const char* EntityRegistry::mapTitle(int mapNum, bool polish) {
     const auto& e = kStageFlow[std::clamp(mapNum, 1, 20)];
-    return polish ? e.titlePl : e.titleEn;
+    return gamedir::word("stage" + std::to_string(mapNum), polish, polish ? e.titlePl : e.titleEn);
 }

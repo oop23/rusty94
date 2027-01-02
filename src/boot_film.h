@@ -24,7 +24,7 @@ struct Flic {
     void close() { if (tex) SDL_DestroyTexture(tex); tex = nullptr; file.clear(); file.shrink_to_fit(); dots.clear(); if (in) std::fclose(in); in = nullptr; frames = 0; at = -1; }
     bool open(const std::string& path) {
         close();
-        in = std::fopen(path.c_str(), "rb");
+        in = std::fopen(gamedir::at(path).c_str(), "rb");
         if (!in) return false;
         std::setvbuf(in, nullptr, _IOFBF, 1 << 16);
         file.resize(128);

@@ -14,7 +14,7 @@ from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "assets")
-SKIP = ("meta/cuts_base/", "rusty_icon.ico")             # only the tools and the exe's resource need these
+SKIP = ("meta/cuts_base/", "rusty_icon.ico", "games/")   # only the tools and the exe's resource need these; other games: not finished yet (docs/TOTSUGEKI.md)
 PLATFORMS = {
     "pc":   dict(pictures="png",  todo=""),               # Windows, Linux, Mac
     "n3ds": dict(pictures="r16c", todo="sounds rendered beforehand (BRR or PCM instead of SPC), one edition at a time, 400x240 layout"),

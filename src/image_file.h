@@ -12,6 +12,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include "game_folder.h"
 
 #ifdef RUSTY_ZLIB          // the build links zlib: several times faster than the reader below
 #include <zlib.h>
@@ -268,10 +269,19 @@ inline std::FILE* openImage(const std::string& path, std::string* found = nullpt
     static const char* const kImageExt[] = { ".rgba", ".png", ".r16c" };
     const size_t dot = path.rfind('.');
     for (const char* e : kImageExt) {
-        const std::string p = path.substr(0, dot) + e;
+        const std::string p = gamedir::at(path.substr(0, dot) + e);
         if (std::FILE* f = std::fopen(p.c_str(), "rb")) { if (found) *found = p; return f; }
     }
+    // another game without western art yet: its original pictures stand in
+    if (const size_t at = path.rfind("/west/"); at != std::string::npos && gamedir::maps()) return openImage(path.substr(0, at) + "/orig/" + path.substr(at + 6), found);
     return nullptr;
+}
+// Has the game this set of pictures ("west", "west_uhr")? Rusty has them all; of another game its first map tells.
+inline bool haveLook(const std::string& data, const char* set) {
+    if (!gamedir::maps()) return true;
+    for (const char* e : { ".rgba", ".png", ".r16c" })
+        if (std::FILE* f = std::fopen(gamedir::at(data + "/" + set + "/BG1_tiles" + e).c_str(), "rb")) { std::fclose(f); return true; }
+    return false;
 }
 // width and height without decoding
 inline bool imageSize(const std::string& path, int& w, int& h) {

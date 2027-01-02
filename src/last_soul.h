@@ -52,14 +52,14 @@ struct LastSoul {
     static P2 flat(V3 v, float cx, float cy, float s) { const float f = s * 420.0f / std::max(60.0f, 420.0f - v.z * s); return { cx + v.x * f, cy + v.y * f }; }
 
     // glass: the far facets show through the near ones, two tones turn about (what a demo called a glenz vector); five steps of light. heat: 0 cold, 1 struck
-    static void glass(const GiantShow::Pen& pen, P2 a, P2 b, P2 c, V3 n, int ink, float solid, int heat, bool few) {
+    static void glass(const GiantShow::Pen& pen, P2 a, P2 b, P2 c, V3 n, int ink, float solid, int heat) {
         static const uint8_t cold[2][5][3] = { { { 24, 24, 74 }, { 41, 49, 123 }, { 66, 90, 173 }, { 107, 148, 222 }, { 173, 214, 255 } }, { { 49, 24, 82 }, { 82, 49, 123 }, { 123, 82, 173 }, { 173, 132, 214 }, { 222, 198, 255 } } };
         static const uint8_t gold[5][3] = { { 66, 41, 33 }, { 115, 74, 41 }, { 173, 123, 57 }, { 222, 181, 90 }, { 255, 239, 173 } }, hot[5][3] = { { 90, 16, 24 }, { 156, 33, 33 }, { 222, 82, 33 }, { 247, 156, 66 }, { 255, 231, 156 } };
         const float len = std::max(0.001f, std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z)), li = std::fabs(n.x * 0.35f - n.y * 0.55f + n.z * 0.76f) / len;
         const int l = std::clamp((int)(li * 5.0f), 0, 4); const uint8_t* q = heat ? hot[std::max(0, l - heat + 1)] : ink == 3 ? gold[l] : cold[ink & 1][l];
         SDL_SetRenderDrawBlendMode(pen.r, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(pen.r, q[0], q[1], q[2], (uint8_t)(std::clamp(solid, 0.0f, 1.0f) * (few ? 215.0f : ink == 3 ? 200.0f : 132.0f)));
-        GiantShow::fill(pen, a, b, c, few ? 2 : 1);
+        SDL_SetRenderDrawColor(pen.r, q[0], q[1], q[2], (uint8_t)(std::clamp(solid, 0.0f, 1.0f) * (ink == 3 ? 200.0f : 132.0f)));
+        GiantShow::fill(pen, a, b, c);
         SDL_SetRenderDrawBlendMode(pen.r, SDL_BLENDMODE_NONE);
     }
     static void rim(const GiantShow::Pen& pen, P2 a, P2 b, P2 c, float z, int heat) {

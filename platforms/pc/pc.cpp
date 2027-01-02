@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -17,13 +18,39 @@
 #endif
 
 namespace platform {
+// This program waits for the new one: whoever started the game (a launcher) sees it end only when the last of them does.
+static int startAgain(const char* game) {
+#ifdef _WIN32
+    wchar_t me[1024], id[256];
+    const DWORD n = GetModuleFileNameW(nullptr, me, 1024);
+    if (!n || n >= 1024 || !MultiByteToWideChar(CP_UTF8, 0, game, -1, id, 256)) return 1;
+    std::wstring line = L"\"" + std::wstring(me) + L"\" --game \"" + id + L"\"";
+    STARTUPINFOW si{}; si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(me, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return 1;
+    CloseHandle(pi.hThread);
+    DWORD code = 0;
+    WaitForSingleObject(pi.hProcess, INFINITE); GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hProcess);
+    return (int)code;
+#else
+    char me[4096];
+    const ssize_t n = readlink("/proc/self/exe", me, sizeof me - 1);
+    if (n <= 0) return 1;
+    me[n] = 0;
+    execl(me, me, "--game", game, (char*)nullptr);
+    return 1;
+#endif
+}
 const Traits& traits() {
     static const Traits t = [] {
         Traits a;
+        a.startAgain = startAgain;
         a.touch = std::getenv("RUSTY_TOUCH") != nullptr;      // test: the buttons of the phone on a PC
+        planesInPlace = std::getenv("RUSTY_INPLACE") != nullptr;      // test, with the picture drawn by the processor
         if (std::getenv("RUSTY_CONSOLE")) {      // test: what a console can and cannot do, looked at on a PC
             a.keyboard = a.window = a.keepsAllArt = a.readsPicture = false;
             a.steadyFrames = a.mapTap = true;
+            a.startAgain = nullptr;
             if (std::getenv("RUSTY_CONSOLE")[0] == '2') {      // the one with two screens
                 a.mapTap = false;
                 a.twoScreens = a.oneEdition = a.coarseEffects = a.shrinksPictures = true;

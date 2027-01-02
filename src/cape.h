@@ -23,7 +23,7 @@ public:
     enum Mode { NONE, IDLE, WALK, RUN, RISE, FALL, CROUCH, WHIP, HURT, POSE };
 
     bool load(const std::string& dir) {
-        std::ifstream f(dir + "/PAGE0.cape", std::ios::binary);
+        std::ifstream f(gamedir::at(dir + "/PAGE0.cape"), std::ios::binary);
         ImageFile g;
         uint32_t n[3] = {};
         uint16_t count[KINDS] = {};

@@ -273,8 +273,11 @@ void SpriteBank::draw(SDL_Renderer* r, bool western, int frame, int dx, int dy, 
     SDL_Rect dst{ dx, dy, sr.w, sr.h };
     SDL_SetTextureColorMod(t, modR, modG, modB);
     SDL_SetTextureAlphaMod(t, alpha);
+    const bool turn = byCard(western, alpha);
+    if (turn) platform::traits().turnColours(r, true);
     SDL_RenderCopyEx(r, t, &src, &dst, 0.0, nullptr, flipX ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
-    flash::copy(r, t, &src, &dst, flash::sprites, flipX ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
+    if (turn) platform::traits().turnColours(r, false);
+    else flash::copy(r, t, &src, &dst, flash::sprites, flipX ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
     if (modR != 255 || modG != 255 || modB != 255) SDL_SetTextureColorMod(t, 255, 255, 255);
     if (alpha != 255) SDL_SetTextureAlphaMod(t, 255);
 }
@@ -324,6 +327,8 @@ void SpriteBank::drawEx(SDL_Renderer* r, bool western, int frame, float centerX,
     SDL_SetTextureColorMod(t, modR, modG, modB);
     SDL_SetTextureAlphaMod(t, alpha);
     const SDL_RendererFlip flip = flipX ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE;
+    const bool turn = !additive && byCard(western, alpha);
+    if (turn) platform::traits().turnColours(r, true);
     if (scaleX == 1.0f && scaleY == 1.0f && angleDeg == 0.0) {
         SDL_RenderCopyEx(r, t, &src, &dst, 0.0, nullptr, flip);
         if (!additive) flash::copy(r, t, &src, &dst, flash::sprites, flip);
@@ -333,6 +338,7 @@ void SpriteBank::drawEx(SDL_Renderer* r, bool western, int frame, float centerX,
         SDL_RenderCopyExF(r, t, &src, &fd, angleDeg, nullptr, flip);
         if (!additive) flash::copy(r, t, &src, fd, flash::sprites, angleDeg, flip);
     }
+    if (turn) platform::traits().turnColours(r, false);
     if (additive) SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
     if (modR != 255 || modG != 255 || modB != 255) SDL_SetTextureColorMod(t, 255, 255, 255);
     if (alpha != 255) SDL_SetTextureAlphaMod(t, 255);
@@ -438,7 +444,7 @@ std::vector<uint32_t> BitmapFont::decodeUtf8(const std::string& s) {
 }
 
 bool BitmapFont::load(SDL_Renderer* r, const std::string& rgbaPath, const std::string& charsPath) {
-    std::ifstream cf(charsPath, std::ios::binary);
+    std::ifstream cf(gamedir::at(charsPath), std::ios::binary);
     if (!cf) return false;
     std::string content((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
     auto cps = decodeUtf8(content);
@@ -494,7 +500,7 @@ static void fontRamp(SDL_Color c, SDL_Color out[3]) {
 }
 
 bool BitmapFont::loadJapanese(SDL_Renderer* r, const std::string& rgbaPath, const std::string& charsPath) {
-    std::ifstream cf(charsPath, std::ios::binary);
+    std::ifstream cf(gamedir::at(charsPath), std::ios::binary);
     const std::string content((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
     ImageFile im;
     if (content.empty() || !loadImage(rgbaPath, im)) return false;
@@ -556,7 +562,7 @@ int BitmapFont::measureWidth(const std::string& utf8, int scale) const {
 int BitmapFont::stepOf(uint32_t cp, int scale) const { return (isSign(cp) ? 15 : ja::wide(cp) ? 12 : 8) * scale; }
 
 bool CardFont::load(SDL_Renderer* r, const std::string& rgbaPath, const std::string& metaPath) {
-    std::ifstream mf(metaPath);
+    std::ifstream mf(gamedir::at(metaPath));
     if (!mf) return false;
     std::string tag;
     while (mf >> tag) {
@@ -852,7 +858,7 @@ void BitmapFont::drawWrapped(SDL_Renderer* r, const std::string& utf8, int x, in
 }
 
 static bool readWhole(const std::string& path, std::vector<char>& all) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
+    std::FILE* f = std::fopen(gamedir::at(path).c_str(), "rb");
     if (!f) return false;
     std::fseek(f, 0, SEEK_END);
     all.resize((size_t)std::max(0l, std::ftell(f)));
@@ -968,13 +974,18 @@ bool Assets::tintBackdrop(SDL_Renderer* r, bool tall, int layer, int step) {
     BackdropNight& n = tall ? westNightTall : westNight;
     std::vector<SDL_Texture*>& set = tall ? westBackdropTall : westBackdrop;
     if (layer < 0 || layer >= (int)n.runs.size() || layer >= (int)set.size() || n.step[layer] == step) return false;
-    uint32_t pal[256];
-    for (int c = 0; c < 256; ++c) {
-        const uint32_t a = n.night[layer][c], b = n.day[c];
-        pal[c] = b & 0xFF000000u;
-        for (int s = 0; s < 24; s += 8) { const int from = (int)(a >> s & 255), to = (int)(b >> s & 255); pal[c] |= (uint32_t)(from + (to - from) * step / BackdropNight::STEPS) << s; }
-    }
-    if (step < BackdropNight::STEPS) hiColor(reinterpret_cast<uint8_t*>(pal), 256);
+    auto colours = [&](int at, uint32_t* pal) {
+        for (int c = 0; c < 256; ++c) {
+            const uint32_t a = n.night[layer][c], b = n.day[c];
+            pal[c] = b & 0xFF000000u;
+            for (int s = 0; s < 24; s += 8) { const int from = (int)(a >> s & 255), to = (int)(b >> s & 255); pal[c] |= (uint32_t)(from + (to - from) * at / BackdropNight::STEPS) << s; }
+        }
+        if (at < BackdropNight::STEPS) hiColor(reinterpret_cast<uint8_t*>(pal), 256);
+    };
+    uint32_t pal[256], was[256];
+    colours(step, pal); colours(n.step[layer], was);
+    auto sky = [&]() { if (layer == 0 && n.skyAt >= 0 && n.skyAt < 256) (tall ? westInkTall : westInk).sky = pal[n.skyAt]; };
+    if (platform::repaintLayer(set[layer], n.runs[layer].data(), n.runs[layer].size(), was, pal)) { n.step[layer] = step; sky(); return true; }
     static std::vector<uint8_t> dots;
     dots.assign((size_t)n.w * n.h, 0);
     size_t o = 0;
@@ -986,7 +997,7 @@ bool Assets::tintBackdrop(SDL_Renderer* r, bool tall, int layer, int step) {
     SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
     SDL_DestroyTexture(set[layer]);
     set[layer] = t;
-    if (layer == 0 && n.skyAt >= 0 && n.skyAt < 256) (tall ? westInkTall : westInk).sky = pal[n.skyAt];
+    sky();
     return true;
 }
 
@@ -1018,7 +1029,7 @@ void Assets::setTones(SDL_Renderer* r, const std::string& baseDir, bool on) {
     if (loadedStageNum_ >= 1 && !loadedEnemyBase_.empty()) buildAnimCells(r, baseDir, loadedStageNum_, loadedEnemyBase_ + "M");
 }
 
-static int backdropOf(int map) { return map == 17 ? 16 : map == 18 || map == 19 ? 14 : map == 7 ? 6 : map == 10 ? 9 : map; }   // the garden of 9-2 and 9-3; the valley of 8-3 and round 10
+static int backdropOf(int map) { return map > 20 ? 0 : map == 17 ? 16 : map == 18 || map == 19 ? 14 : map == 7 ? 6 : map == 10 ? 9 : map; }   // the garden of 9-2 and 9-3; the valley of 8-3 and round 10
 
 int SDLCALL Assets::prefetchWorker(void* user) {
     auto* self = static_cast<Assets*>(user);
@@ -1038,7 +1049,7 @@ int SDLCALL Assets::prefetchWorker(void* user) {
             SDL_UnlockMutex(self->prefetchMtx_);
             continue;
         }
-        if (!a.dots && platform::keepFile(path.c_str())) continue;
+        if (!a.dots && platform::keepFile(gamedir::at(path).c_str())) continue;
         ImageFile im;
         if (loadImageQuiet(path, im) && !im.empty()) {
             const size_t sz = im.px.size();
@@ -1075,7 +1086,7 @@ void Assets::readAhead(std::vector<Ahead> list) {
 }
 
 void Assets::prefetchStageImages(const std::string& baseDir, int stageNum) {
-    stageNum = std::clamp(stageNum, 1, 20);
+    stageNum = gamedir::mapNumber(stageNum);
     if (!platform::traits().threads || stageNum == loadedStageNum_ || stageNum == prefetchStage_) return;
     cancelPrefetch();
     if (!prefetchMtx_) prefetchMtx_ = SDL_CreateMutex();
@@ -1086,7 +1097,7 @@ void Assets::prefetchStageImages(const std::string& baseDir, int stageNum) {
     prefetchCancel_.store(false, std::memory_order_relaxed);
     prefetchList_.clear();
 
-    const std::string bgTag = "BG" + std::to_string(stageNum);
+    const std::string bgTag = "BG" + gamedir::mapFile(stageNum);
     auto addDual = [&](const std::string& fn) {
         if (!lean::on || edition_ != 0) prefetchList_.push_back({ baseDir + "/west/" + fn });
         if (uhrEnabled_) prefetchList_.push_back({ baseDir + "/west_uhr/" + fn });
@@ -1117,7 +1128,7 @@ void Assets::prefetchStageImages(const std::string& baseDir, int stageNum) {
     static const int ACT_OF_MAP[21] = {
         0, 1, 2, 2, 3, 4, 5, 5, 5, 6, 6, 7, 8, 8, 8, 9, 9, 9, 10, 10, 10
     };
-    int act = ACT_OF_MAP[stageNum];
+    int act = stageNum > 20 ? 1 : ACT_OF_MAP[stageNum];
     int enemySet = std::min(act, 9);
     std::string eBase = "PAGE3_" + std::to_string(enemySet);
     if (eBase != loadedEnemyBase_) {
@@ -1157,8 +1168,8 @@ void Assets::prefetchStageImages(const std::string& baseDir, int stageNum) {
 }
 
 SDL_Texture* Assets::loadRgbaTexture(SDL_Renderer* r, const std::string& path, int* outW, int* outH, bool silhouette) {
-    SDL_Texture* ready = platform::packedPicture(r, path.c_str(), silhouette, outW, outH);
-    if (!ready && lean::on && imageExists(path) && makeRoom()) ready = platform::packedPicture(r, path.c_str(), silhouette, outW, outH);
+    SDL_Texture* ready = platform::packedPicture(r, gamedir::at(path).c_str(), silhouette, outW, outH);
+    if (!ready && lean::on && imageExists(path) && makeRoom()) ready = platform::packedPicture(r, gamedir::at(path).c_str(), silhouette, outW, outH);
     if (ready) { if (loadTick) loadTick(); flash::registerSource(ready, path, silhouette); return ready; }
     ImageFile im;
     if (!loadStageImage(path, im)) {
@@ -1302,7 +1313,7 @@ void Assets::loadGlobalUhr(SDL_Renderer* r, const std::string& baseDir) {
             page0Idle = loadRgbaTexture(r, ip);
     }
     if (!whipUhr || !page0Slant) {
-        if (std::ifstream wm(baseDir + "/west_uhr/WHIP.meta"); wm) {
+        if (std::ifstream wm(gamedir::at(baseDir + "/west_uhr/WHIP.meta")); wm) {
             int n = 0; wm >> n;
             whipPics.assign((size_t)std::clamp(n, 0, 1000), {});
             for (auto& q : whipPics) wm >> q.x >> q.y >> q.w >> q.h >> q.ox >> q.oy;
@@ -1345,10 +1356,10 @@ void Assets::unloadGlobalUhr() {
 }
 
 void Assets::loadStageUhr(SDL_Renderer* r, const std::string& baseDir, int stageNum) {
-    if (stageNum < 1 || stageNum > 20) return;
-    const std::string bgTag = "BG" + std::to_string(stageNum);
+    if (stageNum < 1) return;
+    const std::string bgTag = "BG" + gamedir::mapFile(stageNum);
     unloadStageUhr();
-    std::ifstream cf(baseDir + "/west_uhr/" + bgTag + "_cells.idx", std::ios::binary);
+    std::ifstream cf(gamedir::at(baseDir + "/west_uhr/" + bgTag + "_cells.idx"), std::ios::binary);
     if (cf) {
         uhrCellOf.resize((size_t)bg1Map.width * bg1Map.height);
         cf.read(reinterpret_cast<char*>(uhrCellOf.data()), (std::streamsize)(uhrCellOf.size() * 2));
@@ -1359,7 +1370,7 @@ void Assets::loadStageUhr(SDL_Renderer* r, const std::string& baseDir, int stage
         uhrLight = uhrCells ? loadRgbaTexture(r, baseDir + "/west_uhr/" + bgTag + "_light.rgba") : nullptr;
         if (uhrLight) SDL_SetTextureBlendMode(uhrLight, SDL_BLENDMODE_BLEND);
     }
-    std::ifstream tf(baseDir + "/west_uhr/" + bgTag + "_turns.idx", std::ios::binary);
+    std::ifstream tf(gamedir::at(baseDir + "/west_uhr/" + bgTag + "_turns.idx"), std::ios::binary);
     uint32_t th[3] = { 0, 0, 0 };
     if (uhrCells && tf.read(reinterpret_cast<char*>(th), 12) && th[0] && th[0] <= 4096 && th[1] && th[1] <= 256 && th[2] && th[2] <= uhrCellOf.size()) {
         std::vector<uint32_t> at(th[2]);
@@ -1417,8 +1428,8 @@ void Assets::setUhrEnabled(SDL_Renderer* r, const std::string& baseDir, bool on)
     attachTwin(r, subItems, baseDir + "/west/SUBITEMS.rgba");
     attachTwin(r, fire, baseDir + "/west/FIRE.rgba");
 
-    if (loadedStageNum_ >= 1 && loadedStageNum_ <= 20) {
-        const std::string bgTag = "BG" + std::to_string(loadedStageNum_);
+    if (loadedStageNum_ >= 1) {
+        const std::string bgTag = "BG" + gamedir::mapFile(loadedStageNum_);
         attachTwin(r, bg1Tiles.texWest, baseDir + "/west/" + bgTag + "_tiles.rgba");
         attachTwin(r, bg1TilesSky.texWest, baseDir + "/west/" + bgTag + "_tiles_sky.rgba");
         attachTwin(r, bg1SkyVar, baseDir + "/west/" + bgTag + "_skyvar.rgba");
@@ -1470,7 +1481,7 @@ void Assets::dropStage() {
     }
     for (DualTexture* d : { &bg1Tiles, &bg1TilesSky, &tileAnim }) { letGo(d->texWest); letGo(d->texOrig); d->from[0].clear(); d->from[1].clear(); }
     loadedStageNum_ = 0;
-    loadedEnemyBase_.clear(); loadedBossL_.clear(); loadedBossR_.clear(); loadedBossM_.clear(); loadedClear_.clear();
+    loadedEnemyBase_.clear(); loadedCast_.clear(); loadedBossL_.clear(); loadedBossR_.clear(); loadedBossM_.clear(); loadedClear_.clear();
 }
 
 std::vector<DualTexture*> Assets::wholePictures() {
@@ -1542,8 +1553,24 @@ void Assets::dropWestStage() {
     loadedBackdropId_ = -1;
 }
 
+void Assets::loadFarPlanes(SDL_Renderer* r, const std::string& baseDir, int stageNum) {
+    for (FarPlane& p : farPlanes) SDL_DestroyTexture(p.art);
+    farPlanes.clear();
+    const std::string key = "back" + gamedir::mapFile(stageNum);
+    int c[3];
+    if (stageNum <= 100 || std::sscanf(gamedir::line(key).c_str(), "%d,%d,%d", c, c + 1, c + 2) != 3) return;
+    farSky = { (Uint8)c[0], (Uint8)c[1], (Uint8)c[2], 255 };
+    for (int k = 1; k < 9; ++k) {
+        char name[64]; FarPlane p{};
+        if (std::sscanf(gamedir::line(key + "_" + std::to_string(k)).c_str(), "%63[^,],%f,%f,%d", name, &p.share, &p.drift, &p.line) != 4) break;
+        if (!(p.art = loadRgbaTexture(r, baseDir + "/orig/" + name + ".rgba", &p.w, &p.h))) break;
+        SDL_SetTextureBlendMode(p.art, SDL_BLENDMODE_BLEND);
+        farPlanes.push_back(p);
+    }
+}
+
 void Assets::loadWestStage(SDL_Renderer* r, const std::string& baseDir, int stageNum) {
-    const std::string bgTag = "BG" + std::to_string(stageNum);
+    const std::string bgTag = "BG" + gamedir::mapFile(stageNum);
     const int bd = backdropOf(stageNum);
     westGaps_ = westGaps_ && bd == loadedBackdropId_;
     if (bd != loadedBackdropId_) {
@@ -1579,7 +1606,7 @@ void Assets::loadWestStage(SDL_Renderer* r, const std::string& baseDir, int stag
     westLight = loadRgbaTexture(r, baseDir + "/west/" + bgTag + "_light.rgba");
     for (SDL_Texture*& e : earth) if (e) { SDL_DestroyTexture(e); e = nullptr; }
     earthTop.clear();
-    if (std::ifstream ef(baseDir + "/west/" + bgTag + "_earth.top", std::ios::binary); ef) {
+    if (std::ifstream ef(gamedir::at(baseDir + "/west/" + bgTag + "_earth.top"), std::ios::binary); ef) {
         earthTop.resize((size_t)bg1Map.width * 2);
         ef.read(reinterpret_cast<char*>(earthTop.data()), (std::streamsize)(earthTop.size() * 2));
         if (!ef) earthTop.clear();
@@ -1625,13 +1652,27 @@ SDL_Texture* Assets::negativeOf(SDL_Renderer* r, const std::string& path) {
     return t;
 }
 
+bool Assets::loadHeroine(SDL_Renderer* r, const std::string& baseDir, const std::string& name) {
+    if (heroineNow_ == name) return true;
+    heroineNow_ = name;
+    static const char* const kPart[3] = { "_body", "_arm", "_win" };
+    bool ok = true;
+    for (int i = 0; i < 3; ++i) {
+        SpriteBank& b = heroine[i];
+        for (SDL_Texture* t : { b.texWest, b.texOrig, b.silWest, b.silOrig }) if (t) SDL_DestroyTexture(t);
+        b = SpriteBank{};
+        ok &= loadBank(r, b, baseDir, name + kPart[i]);
+    }
+    return ok;
+}
+
 bool Assets::loadBank(SDL_Renderer* r, SpriteBank& dst, const std::string& baseDir, const std::string& name) {
     // Rusty without the cape that was painted into her sheet: it is a layer of its own (cape.h, tools/west_cape.py)
     std::string west = baseDir + "/west/" + name + "_bare.rgba";
     if ((name != "PAGE0" && name != "SLANT") || !imageExists(west) || !imageExists(baseDir + "/west/CAPE.rgba")) west = baseDir + "/west/" + name + ".rgba";
     const bool needSil = (name == "PAGE0" || name == "SLANT" || name == "PAGE2" ||
                           name.rfind("PAGE3_", 0) == 0 || name.rfind("BOSS", 0) == 0 ||
-                          name.rfind("LASTBOSS", 0) == 0 || name.rfind("BG5_", 0) == 0);
+                          name.rfind("LASTBOSS", 0) == 0 || name.rfind("BG5_", 0) == 0 || name.rfind("ACTOR", 0) == 0);
     dst.wantsSil = needSil;
     if (lean::on) {
         dst.from[1] = west; dst.from[0] = baseDir + "/orig/" + name + ".rgba";
@@ -1651,7 +1692,7 @@ bool Assets::loadBank(SDL_Renderer* r, SpriteBank& dst, const std::string& baseD
         SDL_QueryTexture(dst.negWest, nullptr, nullptr, &w, &h); if (hi) SDL_QueryTexture(hi, nullptr, nullptr, &hw, &hh);
         if (hi && hw == w && hh == h * 2) SDL_SetTextureUserData(dst.negWest, hi); else if (hi) SDL_DestroyTexture(hi);
     }
-    std::ifstream mf(baseDir + "/meta/" + name + ".meta");
+    std::ifstream mf(gamedir::at(baseDir + "/meta/" + name + ".meta"));
     if (!mf) return false;
     int count = 0;
     mf >> count;
@@ -1664,14 +1705,14 @@ bool Assets::loadBank(SDL_Renderer* r, SpriteBank& dst, const std::string& baseD
     // original rule or their parts drift apart.
     // The enemy banks too (BG5_*: the 17 parts of the spider queen stood up to 14 px apart; raft ends, lift floor).
     if (name.rfind("BOSS", 0) == 0 || name.rfind("LASTBOSS", 0) == 0 || name.rfind("CLEAR", 0) == 0 ||
-        name.rfind("BG5_", 0) == 0 || name.rfind("PAGE3_", 0) == 0 || name == "PAGE2") {
+        name.rfind("BG5_", 0) == 0 || name.rfind("PAGE3_", 0) == 0 || name.rfind("ACTOR", 0) == 0 || name == "PAGE2") {
         for (auto& f : dst.frames) f.ax = (f.w / 16) * 8;
     }
     return true;
 }
 
 bool Assets::loadMap(StageMap& map, const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(gamedir::at(path), std::ios::binary);
     if (!f) return false;
     uint16_t mw = 0, mh = 0;
     f.read(reinterpret_cast<char*>(&mw), 2);
@@ -1732,7 +1773,7 @@ bool Assets::loadAll(SDL_Renderer* r, const std::string& baseDir) {
 }
 
 bool Assets::loadStageAssets(SDL_Renderer* r, const std::string& baseDir, int stageNum) {
-    stageNum = std::clamp(stageNum, 1, 20);
+    stageNum = gamedir::mapNumber(stageNum);
     if (prefetchThread_) {
         // Stop background pre-decoder cleanly; keep already-decoded images if they match this stage!
         prefetchCancel_.store(true, std::memory_order_relaxed);
@@ -1782,13 +1823,14 @@ bool Assets::loadStageAssets(SDL_Renderer* r, const std::string& baseDir, int st
     }
 
     bool ok = true;
-    std::string bgTag = "BG" + std::to_string(stageNum);
+    std::string bgTag = "BG" + gamedir::mapFile(stageNum);
     ok &= loadDual(r, bg1Tiles, baseDir, bgTag + "_tiles.rgba");
     ok &= loadDual(r, bg1TilesSky, baseDir, bgTag + "_tiles_sky.rgba");
     if (lean::on && edition_ >= 0) { bg1Tiles.tex(edition_ != 0); bg1TilesSky.tex(edition_ != 0); }      // the ground first: without it nothing can be played
     ok &= loadMap(bg1Map, baseDir + "/meta/" + bgTag + ".map");
+    loadFarPlanes(r, baseDir, stageNum);
     {
-        std::ifstream sf(baseDir + "/meta/" + bgTag + "_sky.var", std::ios::binary);
+        std::ifstream sf(gamedir::at(baseDir + "/meta/" + bgTag + "_sky.var"), std::ios::binary);
         uint16_t late[256] = {};   // tiles a STORY script lays down and the map does not hold (tools/cut_openings.py)
         bg1SkyMask.assign((size_t)bg1Map.width * bg1Map.height, 0);
         if (sf) sf.read(reinterpret_cast<char*>(bg1SkyMask.data()), bg1SkyMask.size() * 2);   // little-endian u16
@@ -1834,7 +1876,7 @@ bool Assets::loadStageAssets(SDL_Renderer* r, const std::string& baseDir, int st
         if (tileAnim.texWest) { SDL_DestroyTexture(tileAnim.texWest); tileAnim.texWest = nullptr; }
         if (tileAnim.texOrig) { SDL_DestroyTexture(tileAnim.texOrig); tileAnim.texOrig = nullptr; }
         tileAnim.from[0].clear(); tileAnim.from[1].clear();
-        std::ifstream af(baseDir + "/meta/" + bgTag + "_anim.txt");
+        std::ifstream af(gamedir::at(baseDir + "/meta/" + bgTag + "_anim.txt"));
         int n = 0;
         if (af >> n) {
             for (int i = 0; i < n; ++i) {
@@ -1852,7 +1894,7 @@ bool Assets::loadStageAssets(SDL_Renderer* r, const std::string& baseDir, int st
     }
     {
         bg1Collapse = MapCollapse{};
-        std::ifstream cf(baseDir + "/meta/" + bgTag + "_collapse.bin", std::ios::binary);
+        std::ifstream cf(gamedir::at(baseDir + "/meta/" + bgTag + "_collapse.bin"), std::ios::binary);
         uint16_t h[10] = {};
         if (cf && cf.read(reinterpret_cast<char*>(h), sizeof(h)) && h[0] == 0x3243) {
             MapCollapse c;
@@ -1878,7 +1920,7 @@ bool Assets::loadStageAssets(SDL_Renderer* r, const std::string& baseDir, int st
     static const int ACT_OF_MAP[21] = {
         0, 1, 2, 2, 3, 4, 5, 5, 5, 6, 6, 7, 8, 8, 8, 9, 9, 9, 10, 10, 10
     };
-    int act = ACT_OF_MAP[stageNum];
+    int act = stageNum > 20 ? 1 : ACT_OF_MAP[stageNum];
     int enemySet = std::min(act, 9);
     std::string eBase = "PAGE3_" + std::to_string(enemySet);
     if (eBase != loadedEnemyBase_) {
@@ -1889,6 +1931,16 @@ bool Assets::loadStageAssets(SDL_Renderer* r, const std::string& baseDir, int st
         loadedEnemyBase_ = eBase;
     }
 
+    // another game: its enemies draw from four sheets of their own, one set a stage (game.cfg: map1=stage,..)
+    std::string cast = stageNum > 20 ? gamedir::line("cast" + gamedir::mapFile(stageNum)) : "";     // the room of a boss has its own
+    if (cast.empty() && stageNum > 20) cast = std::to_string(std::atoi(gamedir::line("map" + gamedir::mapFile(stageNum)).c_str()));
+    if (cast != loadedCast_) {
+        for (int i = 2; i <= 5; ++i) {
+            killBank(actors[i]);
+            if (!cast.empty()) ok &= loadBank(r, actors[i], baseDir, "ACTOR" + cast + "_" + std::to_string(i));
+        }
+        loadedCast_ = cast;
+    }
     if (stageNum == 7 && !bg5_2Spr.texWest) loadBank(r, bg5_2Spr, baseDir, "BG5_2SPR");
     if (stageNum == 8 && !bg5_3Spr.texWest) loadBank(r, bg5_3Spr, baseDir, "BG5_3SPR");
     if (!lean::on || edition_ == 1) loadWestStage(r, baseDir, stageNum); else dropWestStage();
@@ -1967,7 +2019,7 @@ void Assets::buildAnimCells(SDL_Renderer* r, const std::string& baseDir, int sta
         if (loadImage(baseDir + name, im)) { tones::fix(baseDir + name, im); p.w = im.w; p.h = im.h; p.d = std::move(im.px); }
         return p;
     };
-    const std::string tag = "BG" + std::to_string(stageNum);
+    const std::string tag = "BG" + gamedir::mapFile(stageNum);
     const Px skyv = load("/west/" + tag + "_skyvar.rgba"), atlas = load("/west/" + tag + "_anim.rgba");
     const Px bank1 = load("/west/" + bankM + ".rgba"), bank2 = stageNum == 8 ? load("/west/BG5_3SPR.rgba") : Px{};
     static const uint8_t kNavy[3] = { 10, 12, 34 };   // PC-98 black in westernize_stage_palette
@@ -2139,6 +2191,8 @@ void Assets::destroy() {
     killBank(boss1); killBank(boss1R); killBank(boss1M);
     killBank(bg5_2Spr); killBank(bg5_3Spr); killBank(kime); killBank(clearBank);
     for (SDL_Texture*& g : giant) if (g) { SDL_DestroyTexture(g); g = nullptr; }
+    for (FarPlane& p : farPlanes) SDL_DestroyTexture(p.art);
+    farPlanes.clear();
     if (bg1SkyVar) { SDL_DestroyTexture(bg1SkyVar); bg1SkyVar = nullptr; }
     if (animCells) { SDL_DestroyTexture(animCells); animCells = nullptr; }
     if (saveStone) { SDL_DestroyTexture(saveStone); saveStone = nullptr; }

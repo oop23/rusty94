@@ -95,7 +95,7 @@ private:
 
     // ------------------------------------------------ the pack
     bool load(const std::string& path) {
-        std::FILE* f = std::fopen(path.c_str(), "rb");
+        std::FILE* f = std::fopen(gamedir::at(path).c_str(), "rb");
         if (!f) return false;
         std::vector<uint8_t> b;
         std::fseek(f, 0, SEEK_END); const long n = std::ftell(f); std::fseek(f, 0, SEEK_SET);

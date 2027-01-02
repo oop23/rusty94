@@ -176,7 +176,7 @@ void Game::renderLastSoul() {
                     static const uint8_t eye[2][3] = { { 231, 99, 41 }, { 255, 231, 148 } };
                     pen.colour(eye[t > LastSoul::kCall]); GiantShow::fill(pen, f.p[0], f.p[1], f.p[2]); continue;
                 }
-                LastSoul::glass(pen, f.p[0], f.p[1], f.p[2], f.n, f.ink, solid, 0, few);
+                LastSoul::glass(pen, f.p[0], f.p[1], f.p[2], f.n, f.ink, solid, 0);
                 LastSoul::rim(pen, f.p[0], f.p[1], f.p[2], f.z, 0);
             }
         }
@@ -193,7 +193,7 @@ void Game::renderLastSoul() {
             LastSoul::V3 w[3]; LastSoul::P2 f[3]; const float k = std::min(1.0f, 0.3f + c.life);
             for (int i = 0; i < 3; ++i) { w[i] = GiantShow::turn(c.p[i], c.a, c.b, 0.0f); f[i] = LastSoul::flat(w[i], c.x - viewX_, c.y + oy, k); }
             const int heat = u < 0.10f ? 0 : c.life > 0.9f ? 1 : c.life > 0.45f ? 2 : 3;              // white-hot where it broke, then embers
-            LastSoul::glass(pen, f[0], f[1], f[2], LastSoul::normal(w), c.ink, 1.0f, c.ink == 3 ? 0 : heat, few);
+            LastSoul::glass(pen, f[0], f[1], f[2], LastSoul::normal(w), c.ink, 1.0f, c.ink == 3 ? 0 : heat);
             LastSoul::rim(pen, f[0], f[1], f[2], 30.0f, heat);
         }
         for (int k = 0; k < 3; ++k) {

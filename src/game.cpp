@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include "setup_file.h"
 #include "game.h"
+#include "look.h"
 #include "tones.h"
 #include "japanese.h"
 #include "worldmap_road.h"
@@ -36,7 +37,7 @@ static const EnemyHpInfo* findEnemyHp(int stage, int tid);
 // Settings and progress of the player; test runs name files of their own, so they never touch these.
 static std::string userFile(const char* env, const char* name) {
     const char* e = std::getenv(env);
-    return e && *e ? std::string(e) : platform::traits().saveFolder + std::string(name);
+    return e && *e ? std::string(e) : platform::traits().saveFolder + gamedir::userName(name);
 }
 
 static constexpr int SCREEN_W = 640;
@@ -132,7 +133,9 @@ static const BossPart kWyvernHead[4][2] = {
 bool Game::init(SDL_Renderer* renderer, const std::string& assetDir, const std::string& cdAudioDir, bool headless) {
     r_ = renderer;
     assetDir_ = assetDir;
+    artWest_ = haveLook(assetDir, "west"); artFine_ = artWest_ && haveLook(assetDir, "west_uhr");
     loadVideoCfg();
+    fitLook();
     const std::string note = userFile("RUSTY_SETUP", "rusty_setup.cfg");      // left by the launcher
     const setupfile::Wishes wish = platform::traits().window ? setupfile::read(note) : setupfile::Wishes{};
     if (int v; !wish.empty()) {
@@ -141,6 +144,7 @@ bool Game::init(SDL_Renderer* renderer, const std::string& assetDir, const std::
         if (setupfile::has(wish, "effects", 0, 2, v)) sfxModeCfg_ = v;
         if (setupfile::has(wish, "window", 0, 2, v)) bigWindow_ = v;
     }
+    fitLook();
     const bool allArt = platform::traits().keepsAllArt, fine = allArt || ultraHiRez();      // both sets of pictures, or only the one in use
     assets_.setUhrFlag(fine);
     if (!loading::lookFromSave(userfile::ready(userFile("RUSTY_SAVE", "rusty_save.dat"))) && !headless) lang_ = loading::pl ? Lang::PL : Lang::EN;   // the first start speaks the language of the machine
@@ -205,6 +209,7 @@ bool Game::init(SDL_Renderer* renderer, const std::string& assetDir, const std::
     loadConvertedOutroScript(assetDir + "/scripts/vs2_outro.tsv");
     audio_.setUltimaChipDir(assetDir + "/ultimachip_r");
     audio_.init(cdAudioDir, assetDir + "/music_pc98", assetDir + "/sfx_pc98", headless);
+    if (firstTime_ && !audio_.musicThere(1) && !audio_.musicThere(2)) sfxModeCfg_ = 1;      // only the music of the PC-98: its effects go with it
     audio_.setSfxMode(sfxModeCfg_);
     loadSaveFile();
     if (int v; !wish.empty()) {
@@ -253,7 +258,13 @@ static float crusherOffsetSmooth(int param, float tt) {
 }
 
 // Where memory is short only the pictures of the mode in use are kept.
+void Game::fitLook() {
+    if (!artWest_) westernMode_ = false;
+    if (!artFine_) displayMode_ = 2;
+}
+
 void Game::syncUltraHiRezAssets() {
+    fitLook();
     if (!r_ || platform::traits().keepsAllArt) return;
     const bool want = ultraHiRez();
     if (want == assets_.uhrEnabled()) return;
@@ -372,7 +383,7 @@ void Game::initAmbientMotes() {
 
 bool Game::loadConvertedOpeningScript(const std::string& tsvPath) {
     openingScript_.clear();
-    std::ifstream f(tsvPath);
+    std::ifstream f(gamedir::at(tsvPath));
     if (!f) return false;
     std::string line;
     while (std::getline(f, line)) {
@@ -412,7 +423,7 @@ bool Game::loadConvertedOpeningScript(const std::string& tsvPath) {
 
 bool Game::loadConvertedOutroScript(const std::string& tsvPath) {
     outroScript_.clear();
-    std::ifstream f(tsvPath);
+    std::ifstream f(gamedir::at(tsvPath));
     if (!f) return false;
     std::string line;
     while (std::getline(f, line)) {
@@ -437,7 +448,7 @@ bool Game::loadConvertedOutroScript(const std::string& tsvPath) {
 
 bool Game::loadConvertedIntroScript(const std::string& tsvPath) {
     introScript_.clear();
-    std::ifstream f(tsvPath);
+    std::ifstream f(gamedir::at(tsvPath));
     if (!f) return false;
     std::string line;
     while (std::getline(f, line)) {
@@ -466,7 +477,7 @@ bool Game::loadConvertedIntroScript(const std::string& tsvPath) {
 
 bool Game::loadCutsceneScript(const std::string& tsvPath, std::vector<CutsceneLine>& out) {
     out.clear();
-    std::ifstream f(tsvPath);
+    std::ifstream f(gamedir::at(tsvPath));
     if (!f) return false;
     std::string line;
     while (std::getline(f, line)) {
@@ -514,7 +525,7 @@ void Game::loadCredits() {
     if (westernMode_ && !staffMist_) staffMist_ = assets_.loadPicture(r_, assetDir_ + "/west/CRMIST.rgba");
     staffPics_ = westernMode_ && imageExists(assetDir_ + "/west/CR01B.rgba");
     for (int i = 1; i <= 8 && staffPics_; ++i) staffPics_ = imageExists(assetDir_ + "/west/CR0" + std::to_string(i) + ".rgba");
-    std::ifstream f(assetDir_ + "/scripts/credits.tsv");
+    std::ifstream f(gamedir::at(assetDir_ + "/scripts/credits.tsv"));
     std::string line;
     int y = 6;
     creditsPortTop_ = 0;
@@ -869,7 +880,7 @@ void Game::loadWorldMapRound(int round) {
     if (k <= 7) load(wmMap_, k >= 1 ? "WMPATH" + std::to_string(k) + ".rgba" : "", "WMPATH" + std::to_string(k + 1) + ".rgba");
     if (k >= 7 && !westernMode_) load(wmCas_, k >= 8 ? "WMCAS" + std::to_string(k - 8) + ".rgba" : "", "WMCAS" + std::to_string(k - 7) + ".rgba");   // West has a road of its own there (kWmCastle)
     if (wmNodes_.empty()) {
-        std::ifstream f(assetDir_ + "/worldmap_nodes.cfg");
+        std::ifstream f(gamedir::at(assetDir_ + "/worldmap_nodes.cfg"));
         std::string name; int x, y;
         std::string line;
         while (std::getline(f, line)) {
@@ -949,9 +960,10 @@ bool Game::loadConvertedStage(const std::string& cfgPath) {
     traps_.clear();
     checkpoints_.clear();
     doors_.clear(); slabT_ = -1.0f; plateT_ = -1.0f; plates_.clear();
-    submapWarp_ = SubmapWarp{};
+    submapWarp_ = SubmapWarp{}; gates_.clear();
     bossTrigger_ = BossTrigger{};
     hasCustomStart_ = false;
+    stageLeft_ = -1.0f;
     stage1GateOpened_ = false;
     stage1GateAnim_ = 0.0f;
     for (auto& row : stage1GateTiles_) for (auto& v : row) v = 0;
@@ -982,7 +994,7 @@ bool Game::loadConvertedStage(const std::string& cfgPath) {
         }
     }
 
-    std::ifstream f(cfgPath);
+    std::ifstream f(gamedir::at(cfgPath));
     if (!f) {
         std::fprintf(stderr, "WARN: Converted stage file %s missing, using fallback spawns\n", cfgPath.c_str());
         return false;
@@ -996,12 +1008,17 @@ bool Game::loadConvertedStage(const std::string& cfgPath) {
         std::string key = line.substr(0, eq);
         std::string val = line.substr(eq + 1);
 
-        if (key == "start") {
+        if (key == "left") {                               // the picture goes no further left
+            stageLeft_ = std::stof(val);
+        } else if (key == "start") {
             float sx = 0, sy = 0, cx = 0, cy = 0;
             if (std::sscanf(val.c_str(), "%f,%f,%f,%f", &sx, &sy, &cx, &cy) == 4) {
                 hasCustomStart_ = true;
                 stageStartX_ = sx; stageStartY_ = sy; stageStartCamX_ = cx; stageStartCamY_ = cy;
             }
+        } else if (key == "gate") {
+            MapGate g{}; int up = 0;
+            if (std::sscanf(val.c_str(), "%f,%f,%f,%f,%d,%d,%f,%f,%f,%f", &g.x0, &g.y0, &g.x1, &g.y1, &up, &g.map, &g.x, &g.y, &g.camX, &g.camY) == 10) { g.door = up != 0; gates_.push_back(g); }
         } else if (key == "boss_lock_col") {
             int col = std::stoi(val);
             bossLockMinX_ = (float)(col * TILE_W);
@@ -1132,9 +1149,9 @@ bool Game::loadConvertedStage(const std::string& cfgPath) {
                 enemies_.push_back(e);
             }
         } else if (key == "candle") {
-            float wx = 0, wy = 0; int dk = 0, list = 1;
-            if (std::sscanf(val.c_str(), "%f,%f,%d,%d", &wx, &wy, &dk, &list) >= 3) {
-                Candle c; c.list2 = (list == 2);
+            float wx = 0, wy = 0; int dk = 0, list = 1, trigger = 128;
+            if (std::sscanf(val.c_str(), "%f,%f,%d,%d,%d", &wx, &wy, &dk, &list, &trigger) >= 3) {
+                Candle c; c.list2 = (list == 2); c.trigger = trigger;
                 c.x = wx; c.y = wy; c.dropKind = dk; c.intact = true;
                 candles_.push_back(c);
             }
@@ -1318,6 +1335,7 @@ void Game::syncMusic() {
             // Play the 100% REAL YM2608 OPNA FM + SSG + PPS boot jingle extracted straight from CLABLOGO.EXE!
             audio_.playTrack(TrackId::CLAB_LOGO);
             break;
+        case GameState::SHOW: break;      // its program asks for its tunes
         case GameState::OPENING: {
             // OP.COM's two acts in every music mode: act 1 (sa.asm) = MUSS.M2 = Blood Soon Castle (INTRO),
             // act 2 (sb.asm) = MU02.M2 = the Rusty title theme (TITLE). The CD set now has both tracks.
@@ -1361,7 +1379,7 @@ void Game::syncMusic() {
                     TrackId::STAGE7,   TrackId::STAGE8,   TrackId::STAGE8,   TrackId::STAGE8,   TrackId::STAGE9,
                     TrackId::STAGE9,   TrackId::STAGE9,   TrackId::STAGE10,  TrackId::STAGE10,  TrackId::STAGE10B
                 };
-                audio_.changeTrack(stageTracks[std::clamp(currentStage_, 1, 20)], 0.4f);
+                audio_.changeTrack(currentStage_ > 100 ? guestTrack() : stageTracks[std::clamp(currentStage_, 1, 20)], 0.4f);
             }
             break;
         }
@@ -1374,6 +1392,9 @@ void Game::syncMusic() {
         case GameState::CUTSCENE:
             if (cutsceneIsEnding_ && endingOnStaffRoll()) audio_.changeTrack(TrackId::ENDING2, 1.0f);
             else if (cutsceneMusic_ != TrackId::COUNT) audio_.playTrack(cutsceneMusic_);   // COUNT: scene keeps the music
+            break;
+        case GameState::HEROINE:
+            audio_.playTrack(TrackId::EYECATCH);
             break;
         case GameState::GAME_OVER:
             audio_.playTrack(TrackId::GAME_OVER);
@@ -1400,7 +1421,7 @@ void Game::loadSaveFile() {
     if (!(f >> magic) || magic != "RSTY1994") return;
     int wm = 1, lg = 1, ar = 0, cd = 1, cp = 1, maxU = 10;
     if (f >> wm >> lg >> ar >> cd >> cp >> maxU) {
-        westernMode_ = (wm != 0);
+        westernMode_ = (wm != 0) && artWest_;
         lang_ = (Lang)std::clamp(lg, 0, 2);
         setAspectMode(ar == 1 || ar == 3 ? AspectMode::WIDE_FILL : AspectMode::CRT_4_3_BEZEL);      // 1 and 2: the flat 16:9 and 16:10 of older versions
         audio_.wantMusic(std::clamp(cd, 0, 2));
@@ -1414,7 +1435,7 @@ void Game::loadSaveFile() {
         int u = 0, st = 1, bcp = 0, sc = 0, lv = 3, ht = 15, sw = 2;
         if (f >> u >> st >> bcp >> sc >> lv >> ht >> sw) {
             s.used = (u != 0);
-            s.stage = std::clamp(st, 1, 20);
+            s.stage = gamedir::mapNumber(st);
             s.bossCheckpoint = (bcp != 0);
             s.score = std::max(0, sc);
             s.lives = std::clamp(lv, 1, 9);
@@ -1465,13 +1486,23 @@ void Game::loadSaveFile() {
             if (!(ls >> g) || g < 0 || g >= kGames) continue;
             told_[g].clear();
             for (uint32_t id = 0; told_[g].size() < 1000 && ls >> id;) told_[g].push_back(id);
+        } else if (tag == "PURSE") {   // after the save it belongs to
+            Guest::Purse p;
+            if (!(ls >> g >> i >> p.life >> p.lifeMax >> p.mp >> p.mpMax >> p.bomb >> p.time >> p.stage) || g < 0 || g >= kGames || i < 0 || i >= kSaves) continue;
+            p.lifeMax = std::clamp(p.lifeMax, 3, 9); p.life = std::clamp(p.life, 1, p.lifeMax); p.mpMax = std::clamp(p.mpMax, 20, 50); p.mp = std::clamp(p.mp, 0, p.mpMax);
+            p.bomb = std::clamp(p.bomb, 0, 4); p.time = std::clamp(p.time, 1, Guest::FULL_TIME);
+            if (!(ls >> p.girl)) p.girl = 1;
+            if (!(ls >> p.keys >> p.loot >> p.done)) p.keys = p.loot = p.done = 0;
+            if (!(ls >> p.bombs)) p.bombs = p.bomb ? 1 << p.bomb : 0;
+            p.keys = std::clamp(p.keys, 0, 3); p.loot &= 0x3ff; p.done &= 0x3ff; p.bombs &= 0x1e;
+            saves_[g][i].purse = p;
         } else if (tag == "SAVE") {
             int bcp = 0, full = 0, bag = 0;
             if (!(ls >> g >> i >> e.stage >> bcp >> e.score >> e.lives >> e.hearts >> e.subWeapon >> full >> bag) || !place() ||
                 !(ls >> e.diff >> e.preset >> e.cp >> e.respawn >> e.phys >> e.when)) continue;
             if (g < 0 || g >= kGames || i < 0 || i >= kSaves) continue;
             games = e.used = true; e.bossCheckpoint = bcp != 0; e.full = full != 0; e.bag = bag != 0;
-            e.stage = std::clamp(e.stage, 1, 20); e.score = std::max(0, e.score); e.lives = std::clamp(e.lives, 1, 9);
+            e.stage = gamedir::mapNumber(e.stage); e.score = std::max(0, e.score); e.lives = std::clamp(e.lives, 1, 9);
             e.hearts = std::clamp(e.hearts, 0, 99); e.subWeapon = std::clamp(e.subWeapon, 0, 3);
             e.diff = std::clamp(e.diff, -1, 2); e.preset = std::clamp(e.preset, 0, 3);
             tidy(e); saves_[g][i] = e;
@@ -1489,6 +1520,12 @@ void Game::loadSaveFile() {
 void Game::loadVideoCfg() {
     input_.load(userfile::ready(userFile("RUSTY_INPUT", "rusty_input.cfg")));
     std::ifstream f(userfile::ready(userFile("RUSTY_CFG", "rusty_video.cfg")));
+    if (!f && !gamedir::now.id.empty()) {          // another game for the first time: the picture, sound and buttons the player has in Rusty
+        firstTime_ = true;
+        const std::string base = platform::traits().saveFolder;
+        f.open(base + "rusty_video.cfg");
+        if (!std::ifstream(userFile("RUSTY_INPUT", "rusty_input.cfg"))) input_.load(base + "rusty_input.cfg");
+    }
     if (!f && touch_.on) setAspectMode(AspectMode::WIDE_FILL);   // a phone starts with the wide picture
     int t = 0;
     if (f >> t) displayMode_ = t == 2 ? 2 : 3;      // 0 and 1: the flat square dots of older versions
@@ -1529,6 +1566,7 @@ void Game::loadVideoCfg() {
     if (int k = 0; f >> k) tones::on = k != 0 && !platform::traits().oneEdition;
     if (int k = 1; f >> k) extraAttacks_ = k != 0;
     if (int k = 1; f >> k) bossHpByLevel_ = k != 0;
+    if (int k = 0; f >> k) statues_ = k != 0;
     audio_.setVolumes(volMusic_, volSfx_, volAmbient_, volSoft_);
 }
 
@@ -1560,6 +1598,7 @@ void Game::startNewGame() {
     menu_.clear();
     player_ = Player{};   // loadStage keeps score, sub-weapon and whip: nothing of the previous game may reach a new one
     carryItems_ = carryFromRound_ = false;
+    guest_.purse = {};
     if (newGame_ >= 0) {   // the chosen slot: what was in it goes now, and the new game can be loaded from its first second on
         game_ = std::clamp(newGame_, 0, kGames - 1);
         newGame_ = -1;
@@ -1575,6 +1614,7 @@ void Game::startNewGame() {
         activeSaveSlot_ = 1;
     }
     saveSettings();
+    if (gamedir::line("scripts") == "totsugeki") { chooseHeroine(); return; }     // its opening is not ported yet
     startVisual(0, TrackId::VISUAL1, 1);   // VISUAL scene 0 (script 0x632) before round 1
 }
 
@@ -1594,7 +1634,7 @@ void Game::writeVideoCfg() const {
     std::ostringstream f;
     f << displayMode_ << ' ' << difficulty_ << ' ' << (respawnEnemies_ ? 1 : 0) << ' ' << preset_ << ' '
              << (crtScanlines_ ? 1 : 0) << ' ' << (consoleFx_ ? 1 : 0) << ' ' << audio_.sfxMode() << ' ' << windowScale_ << ' ' << (autoRun_ ? 1 : 0) << ' ' << (origPhysics_ ? 1 : 0) << ' ' << (ambientSfx_ ? 1 : 0) << ' ' << (newSfxOn_ ? 1 : 0)
-             << ' ' << volMusic_ << ' ' << volSfx_ << ' ' << volAmbient_ << ' ' << (stepSfx_ ? 1 : 0) << ' ' << volSoft_ << ' ' << (capeSfx_ ? 1 : 0) << ' ' << (spareKeys_ ? 1 : 0) << ' ' << (pixelPerfect_ ? 1 : 0) << ' ' << (liftEdges_ ? 1 : 0) << ' ' << (mapView_ ? 1 : 0) << ' ' << padStyle_ << ' ' << audio_.coreChoice() << ' ' << (altVisual5_ ? 1 : 0) << ' ' << frame_ << ' ' << bigWindow_ << ' ' << (tones::on ? 1 : 0) << ' ' << (extraAttacks_ ? 1 : 0) << ' ' << (bossHpByLevel_ ? 1 : 0) << '\n';
+             << ' ' << volMusic_ << ' ' << volSfx_ << ' ' << volAmbient_ << ' ' << (stepSfx_ ? 1 : 0) << ' ' << volSoft_ << ' ' << (capeSfx_ ? 1 : 0) << ' ' << (spareKeys_ ? 1 : 0) << ' ' << (pixelPerfect_ ? 1 : 0) << ' ' << (liftEdges_ ? 1 : 0) << ' ' << (mapView_ ? 1 : 0) << ' ' << padStyle_ << ' ' << audio_.coreChoice() << ' ' << (altVisual5_ ? 1 : 0) << ' ' << frame_ << ' ' << bigWindow_ << ' ' << (tones::on ? 1 : 0) << ' ' << (extraAttacks_ ? 1 : 0) << ' ' << (bossHpByLevel_ ? 1 : 0) << ' ' << (statues_ ? 1 : 0) << '\n';
     userfile::put(userFile("RUSTY_CFG", "rusty_video.cfg"), f.str());
 }
 
@@ -1624,6 +1664,7 @@ void Game::writeSaveFile() const {
           << (s.full ? 1 : 0) << " " << (s.bag ? 1 : 0) << " " << s.cpX << " " << s.cpY << " " << s.keys[0] << " " << s.keys[1] << " " << s.keys[2] << " " << s.keys[3] << " "
           << s.doorsOpen << " " << s.candlesTaken << " " << s.subs << " " << s.owl << " " << s.whip << " "
           << s.diff << " " << s.preset << " " << s.cp << " " << s.respawn << " " << s.phys << " " << s.when << "\n";
+        if (const Guest::Purse& p = s.purse; p.stage) f << "PURSE " << g << " " << i << " " << p.life << " " << p.lifeMax << " " << p.mp << " " << p.mpMax << " " << p.bomb << " " << p.time << " " << p.stage << " " << p.girl << " " << p.keys << " " << p.loot << " " << p.done << " " << p.bombs << "\n";
     }
     for (int g = 0; g < kGames; ++g) for (int n = 1; n <= 10; ++n) {
         const JournalLog& l = journalLog_[g][n];
@@ -1667,6 +1708,7 @@ SaveSlot Game::captureState() const {
     s.score = player_.score;
     s.lives = std::max(1, player_.lives);
     s.hearts = player_.hearts;
+    s.purse = guest_.purse;
     s.subWeapon = (int)player_.sub;
     s.full = s.stage == loadedStage_;          // between two maps there is nothing to remember yet
     s.doorsOpen = s.candlesTaken = 0;
@@ -1698,7 +1740,7 @@ void Game::saveGameToSlot(int slot) {
     if (slot > 0) {
         char buf[64];
         std::snprintf(buf, sizeof(buf),
-                      lang_ == Lang::PL ? "SLOT %d: ZAPISANO GRĘ (ETAP %s)" : "SLOT %d: GAME SAVED (STAGE %s)",
+                      gamedir::maps() ? (lang_ == Lang::PL ? "SLOT %d: ZAPISANO GRĘ (STREFA %s)" : "SLOT %d: GAME SAVED (AREA %s)") : lang_ == Lang::PL ? "SLOT %d: ZAPISANO GRĘ (ETAP %s)" : "SLOT %d: GAME SAVED (STAGE %s)",
                       game_ + 1, EntityRegistry::mapLabel(currentStage_).c_str());
         showToast(buf);
     }
@@ -1715,7 +1757,7 @@ bool Game::loadGameFromSlot(int slot) {
     cpState_ = s.full && bossCheckpointReached_ ? s : SaveSlot{};
     char buf[64];
     std::snprintf(buf, sizeof(buf),
-                  lang_ == Lang::PL ? "WCZYTANO ETAP %s%s" : "LOADED STAGE %s%s",
+                  gamedir::maps() ? (lang_ == Lang::PL ? "WCZYTANO STREFĘ %s%s" : "LOADED AREA %s%s") : lang_ == Lang::PL ? "WCZYTANO ETAP %s%s" : "LOADED STAGE %s%s",
                   EntityRegistry::mapLabel(s.stage).c_str(), bossCheckpointReached_ ? " [CHECKPOINT]" : "");
     showToast(buf);
     return true;
@@ -1732,7 +1774,7 @@ void Game::restartStage() {
     s.bossCheckpoint = false;
     cpState_ = SaveSlot{};
     applyState(s);
-    showToast(lang_ == Lang::PL ? "ETAP OD POCZĄTKU" : "STAGE FROM THE START");
+    showToast(lang_ == Lang::PL ? (gamedir::maps() ? "STREFA OD POCZĄTKU" : "ETAP OD POCZĄTKU") : gamedir::maps() ? "AREA FROM THE START" : "STAGE FROM THE START");
 }
 
 // Pause menu: everything as it was when the last checkpoint was lit (none yet on this map: as at its gate).
@@ -1771,6 +1813,15 @@ void Game::applyState(const SaveSlot& s) {
     player_.score = s.score;
     player_.lives = s.lives;
     player_.hearts = std::max(10, s.hearts);
+    if (guest_.on) {
+        guest_.purse = s.purse;
+        loadGirl();                            // the map is already there, with whoever played last
+        Guest::Purse& g = guest_.purse;                                          // a save from before there were more hearts, or of another level
+        const bool full = g.life >= g.lifeMax;
+        g.lifeMax = guest_.heartsNow(); g.life = full ? g.lifeMax : std::min(g.life, g.lifeMax);
+        player_.maxHp = g.lifeMax; player_.hp = g.life; stageTimer_ = s.purse.time / 14.1f;
+        player_.hearts = g.mp;
+    }
     player_.sub = static_cast<SubWeapon>(s.subWeapon);
     if (s.subWeapon > 0) player_.unlockedSubs |= 1u << s.subWeapon;   // the save holds only the current one
     if (!atCp) startState_ = captureState();
@@ -2135,6 +2186,14 @@ void Game::renderCollapseFade() {
 }
 
 // One map cell: the plain tile, or in western mode its per-pixel sky cut-out (slot 0 = fully open sky).
+SDL_Texture* Game::lowCell(uint8_t tid, uint16_t sky, SDL_Rect& src) const {
+    const bool cut = sky != 0 && openSky();
+    if (cut && sky == 1) return nullptr;
+    const int at = cut ? sky - 1 : tid, across = cut ? 32 : 16;
+    src = SDL_Rect{ (at % across) * TILE_W, (at / across) * TILE_H, TILE_W, TILE_H };
+    return cut ? assets_.bg1SkyVar : assets_.bg1Tiles.tex(westernMode_);
+}
+
 void Game::drawMapCell(uint8_t tid, uint16_t sky, int dx, int dy, uint8_t alpha, int bandY, int bandH, int uhrCell) {
     SDL_Rect dst{ dx, dy + bandY, TILE_W, bandH };   // a band of the tile (the swaying water), else the whole of it
     if (uhrCell >= 0) {
@@ -2144,6 +2203,18 @@ void Game::drawMapCell(uint8_t tid, uint16_t sky, int dx, int dy, uint8_t alpha,
         flash::copy(r_, assets_.uhrCells, &src, &dst, flash::map);
         SDL_SetTextureAlphaMod(assets_.uhrCells, 255);
         return;
+    }
+    if (const int art = guest_.on ? guest_.tileArt[tid] : 0) {                    // the script of its stage moves this one
+        const SpriteBank& b = assets_.actors[std::min(art >> 8, 5)];
+        if (SDL_Texture* t = b.tex(westernMode_); t && (art & 255) < (int)b.frames.size()) {
+            const SpriteRect& f = b.frames[art & 255];
+            const SDL_Rect src{ f.x, f.y + bandY, TILE_W, bandH };
+            SDL_SetTextureAlphaMod(t, alpha);
+            SDL_RenderCopy(r_, t, &src, &dst);
+            flash::copy(r_, t, &src, &dst, flash::map);
+            SDL_SetTextureAlphaMod(t, 255);
+            return;
+        }
     }
     if (westernMode_ && assets_.animCells && assets_.tileAnimOf[tid] >= 0) {
         if (auto it = assets_.animCellOf.find(((uint32_t)tid << 16) | sky); it != assets_.animCellOf.end()) {
@@ -2157,7 +2228,7 @@ void Game::drawMapCell(uint8_t tid, uint16_t sky, int dx, int dy, uint8_t alpha,
             return;
         }
     }
-    if (westernMode_ && sky != 0 && assets_.bg1SkyVar) {
+    if (sky != 0 && openSky()) {
         int slot = sky - 1;
         if (slot == 0) return;
         SDL_Rect src{ (slot % 32) * TILE_W, (slot / 32) * TILE_H + bandY, TILE_W, bandH };
@@ -2261,7 +2332,7 @@ void Game::drawSoftDot(float cx, float cy, float diam, uint8_t r, uint8_t g, uin
 void Game::loadStage(int stageNum, bool atBossCheckpoint) {
     submapFade_.phase = 0; submapFade_.white = false; r10WhiteDelay_ = 0.0f; bossDieT_ = -1; r10EndT_ = -1; r10Flash_ = 0; soul_ = LastSoul{}; resetFinaleBurn();
     ripples_.clear(); plWet_ = false;
-    currentStage_ = std::clamp(stageNum, 1, 20);
+    currentStage_ = gamedir::mapNumber(stageNum);
     selectedStage_ = currentStage_;
     origInitSpawn_ = platInitSpawn_ = true;   // JO 0x3C00: 2A84 = 1 on every (re)start of the map
     if (scTitle_) closeScene();                                // the picture of the main menu makes room for the map
@@ -2269,7 +2340,7 @@ void Game::loadStage(int stageNum, bool atBossCheckpoint) {
     assets_.loadStageAssets(r_, assetDir_, currentStage_);
 
     char cfgBuf[64];
-    std::snprintf(cfgBuf, sizeof(cfgBuf), "%s/stages/stage%02d.cfg", assetDir_.c_str(), currentStage_);
+    std::snprintf(cfgBuf, sizeof(cfgBuf), "%s/stages/stage%02d.cfg", assetDir_.c_str(), currentStage_ > 100 ? currentStage_ - 100 : currentStage_);
     loadConvertedStage(cfgBuf);
     loadedStage_ = currentStage_;
     if (currentStage_ == 8 && buildStage5Track()) {
@@ -2300,7 +2371,7 @@ void Game::loadStage(int stageNum, bool atBossCheckpoint) {
         // Port: inside a round everything stays (all difficulties). On a new round EASY and NORMAL keep the sub-weapons,
         // the hearts and the owl, like the newer Castlevanias (user decisions 2026-12-10 and 2026-12-31); PC-98 clears them
         // like the original (the owl is weapon 4 of 29EE). Keys always reset per round.
-        const bool sameRound = kOrigActOfMap[std::clamp(prevStage, 1, 20)] == kOrigActOfMap[currentStage_];
+        const bool sameRound = kOrigActOfMap[std::clamp(prevStage, 1, 20)] == kOrigActOfMap[std::clamp(currentStage_, 1, 20)];
         player_.hasOwl = carried.hasOwl;
         if (sameRound || difficulty_ != 2) {
             // a new round never starts below the original's 10 hearts (EASY kept 0, and the sub-weapon was dead)
@@ -2365,13 +2436,15 @@ void Game::loadStage(int stageNum, bool atBossCheckpoint) {
     player_.oScrollX = -1;   // JO's scroll copy restarts from the new camera (a stale one moved the spawn window)
 
     camX_ = std::clamp(hasCustomStart_ && !bossCheckpointReached_ ? stageStartCamX_ : (player_.x - 160.0f),
-                       (currentStage_ == 1 && !origCamForTest_) ? 384.0f : 0.0f, std::max(0.0f, mapW - curViewW()));
+                       stageLeft(), std::max(0.0f, mapW - curViewW()));
     camY_ = std::clamp(hasCustomStart_ && !bossCheckpointReached_ ? stageStartCamY_ : (player_.y - VIEW_H * 0.72f),
                        0.0f, std::max(0.0f, mapH - VIEW_H));
     stageTimer_ = kFullTimeSec;
     freezeTimer_ = 0.0f;
     shakeTimer_ = 0.0f;
-    stageBannerTimer_ = 3.0f;
+    stageBannerTimer_ = gamedir::maps() ? 0.0f : 3.0f;
+    areaT_ = -1.0f;
+    if (int st = 0, ph = 1; gamedir::maps() && std::sscanf(gamedir::line("map" + gamedir::mapFile(currentStage_)).c_str(), "%d,%d", &st, &ph) == 2 && ph == 0) areaT_ = 0.0f;      // another game announces a stage once, where it begins
     bossLocked_ = false;
     bossPan_ = false;
     bossHushT_ = bossEnterT_ = -1.0f; musicHush_ = false;
@@ -2393,6 +2466,7 @@ void Game::loadStage(int stageNum, bool atBossCheckpoint) {
     afterimages_.clear();
 
     if (currentStage_ == 8 && !stage5LayoutSeg_.empty()) resetStage5Ride(bossCheckpointReached_);
+    loadGuest();
     if (!bossCheckpointReached_ && !keepStart_) startState_ = captureState();
 }
 
@@ -3054,7 +3128,7 @@ void Game::triggerFxShowcaseForTest() {
 // ============================================================================
 
 void Game::actionJump() {
-    if (player_.dying) return;
+    if (player_.dying || girlCasts()) return;
     // Port control: jump while hanging lets go the same way as releasing the attack button (JO 0x2994).
     if (player_.swinging) {
         const bool l = held(Act::LEFT) || (testHold_ & 1), rt = held(Act::RIGHT) || (testHold_ & 2);
@@ -3134,12 +3208,14 @@ void Game::actionJump() {
         audio_.playSfx(SfxId::JUMP);
         return;
     }
+    if (lowCeiling() && player_.crouching) return;
+    if (secondJump()) return;
     player_.jumpBufferTimer = 0.10f;
     if ((player_.onGround || player_.onLadder || player_.coyoteTimer > 0.0f) && player_.hurtTimer <= 0.0f) {
         // Exact JO.EXE 0x3538..0x3580 jump physics:
         // - Standard full jump: vy=-448 (96.5px = 6 tiles, matching JO.EXE 0x7ff3 standing jump!)
         // - Crouch-High-Jump (DOWN + JUMP): vy=-492 (116px = 7.25 tiles, matching JO.EXE 0x2a13 high-jump bonus!)
-        bool highJump = player_.crouching && player_.onGround;
+        bool highJump = player_.crouching && player_.onGround && !girl();       // (the heroines of 1994 walk crouched and have no such leap)
         player_.vy = (highJump ? -492.0f : -448.0f) * kModernJumpV;
         // JO 0x3538 / 0x356A: 2A11 = 0x7FF3 (-13) minus 2A13, the springboard bonus (0..16); same height ratio here.
         if (springBoost_ > 0 && player_.onGround) player_.vy *= (13.0f + (float)springBoost_) / 13.0f;
@@ -3157,7 +3233,7 @@ void Game::actionJump() {
 }
 
 void Game::actionWhip() {
-    if (player_.swinging || player_.dying) return;
+    if (player_.swinging || player_.dying || girlCasts()) return;
     // PC-98: 0x26E2 masks only the directions (2A90 & 0xFFF2) while 260B holds Rusty, so the whip bit passes and a
     // swing can start inside the 7 hurt ticks (DIAG, map 6 tick 206).
     const bool hurtBlocks = player_.hurtTimer > 0.0f && !(origPhysics_ && difficulty_ == 2);
@@ -3185,11 +3261,14 @@ void Game::actionWhip() {
         }
         player_.whipHitDealt = false;
         ++player_.whipSerial;
-        audio_.playSfx(SfxId::WHIP);
+        if (girl()) {
+            player_.whipDir = upHeld && !player_.crouching ? WhipDir::UP : WhipDir::HORIZ;
+            audio_.playOther(girl()->sound);
+        } else audio_.playSfx(SfxId::WHIP);
 
         // Exact JO.EXE 0x3f85: If Rusty has collected the Owl Familiar (independent companion!),
         // automatically launch homing Owl strike on every whip swing (does NOT occupy subweapon slot)!
-        if (player_.hasOwl && player_.owlState == 0 && player_.hearts >= 1) {
+        if (player_.hasOwl && !guest_.on && player_.owlState == 0 && player_.hearts >= 1) {
             int bestIdx = -1;
             float bestDist = 2000.0f;   // JO 0x40FD: whatever stands on the screen
             int vw = curViewW();
@@ -3257,6 +3336,7 @@ int Game::subCost() const {
 }
 
 void Game::actionSubweapon() {
+    if (girl()) { guestBomb(); return; }
     if (player_.subCooldown > 0.0f || player_.dying) return;
     // 1993 holds one weapon and locks it while it works (2A3F). EASY / NORMAL carry several: only the one at work waits.
     if ((player_.sub == SubWeapon::SHIELD && player_.shieldTimer > 0.0f) || (player_.sub == SubWeapon::STOPWATCH && freezeTimer_ > 0.0f)) return;
@@ -3274,7 +3354,7 @@ void Game::actionSubweapon() {
     const int cost = subCost();
     if (player_.hearts < cost) {
         char b[64];
-        std::snprintf(b, sizeof(b), lang_ == Lang::PL ? "ZA MAŁO SERC: %d / %d" : "NOT ENOUGH HEARTS: %d / %d", player_.hearts, cost);
+        std::snprintf(b, sizeof(b), guest_.on ? (lang_ == Lang::PL ? "ZA MAŁO MP: %d / %d" : "NOT ENOUGH MP: %d / %d") : lang_ == Lang::PL ? "ZA MAŁO SERC: %d / %d" : "NOT ENOUGH HEARTS: %d / %d", player_.hearts, cost);
         audio_.playSfx(SfxId::MENU_MOVE);
         showToast(b);
         return;
@@ -3354,6 +3434,7 @@ void Game::actionSubweapon() {
 }
 
 void Game::actionOwlSpecial() {
+    if (girl()) { nextBomb(); return; }
     // Q(X): Cycle ONLY through subweapons already collected in this run (Owl is separate!)
     if (player_.unlockedSubs == 0) {
         showToast(lang_ == Lang::PL ? "BRAK ZEBRANEJ BRONI POMOCNICZEJ!" : "NO SUBWEAPON COLLECTED YET!");
@@ -3381,7 +3462,7 @@ void Game::actionOwlSpecial() {
 
 void Game::actionBackdash() {
     // L(Z): Iconic Castlevania: Symphony of the Night Backdash with blue-silver afterimage trail!
-    if (player_.backdashCooldown <= 0.0f && player_.hurtTimer <= 0.0f && !player_.onLadder) {
+    if (player_.backdashCooldown <= 0.0f && player_.hurtTimer <= 0.0f && !player_.onLadder && !girlCasts()) {
         player_.backdashTimer = 0.22f;
         player_.backdashCooldown = 0.42f;
         player_.whipTimer = 0.0f;
@@ -3503,7 +3584,7 @@ void Game::touchDraw() {
     for (int k = 1; k <= 5; ++k) owned += (player_.unlockedSubs >> k) & 1u;
     const SubWeapon sub = player_.sub;
     touch_.faint[TouchControls::OWL] = owned < 2;                 // nothing to change to
-    touch_.faint[TouchControls::SUB] = sub == SubWeapon::NONE || player_.hearts < subCost() ||
+    touch_.faint[TouchControls::SUB] = girl() ? guest_.purse.bomb == 0 || guest_.purse.mp < guestBombCost() : sub == SubWeapon::NONE || player_.hearts < subCost() ||
         (sub == SubWeapon::SHIELD && player_.shieldTimer > 0.0f) || (sub == SubWeapon::STOPWATCH && freezeTimer_ > 0.0f);
     touch_.art = [this](int c, float cx, float cy, float rad, Uint8 alpha) {      // the pictures of the status bar
         const bool west = westernMode_ && assets_.hudIcons;
@@ -3629,7 +3710,10 @@ void Game::handleEvent(const SDL_Event& e) {
         if (sameAxis && (std::abs(v) < 9000 || dir != stickDir_)) stickDir_ = -1;
         if (stickDir_ < 0 && std::abs(v) > 20000) {          // menus: one step for one push of the stick
             stickDir_ = dir;
-            const bool menuState = state_ == GameState::BOOT_SETUP || state_ == GameState::TITLE || state_ == GameState::PAUSED || state_ == GameState::SOUND_TEST || state_ == GameState::JOURNAL;
+            // everywhere but where the stick walks her or there is only something to watch: a new menu needs no line of its own here
+            static constexpr GameState kWatched[] = { GameState::PLAYING, GameState::BOOT_LOGO, GameState::BOOT_ULTIMACHIP, GameState::BOOT_DISCLAIMER, GameState::BOOT_COPYRIGHT, GameState::BOOT_NIGHTWICK,
+                GameState::BOOT_WESTGATE, GameState::OPENING, GameState::SHOW, GameState::INTRO, GameState::VISUAL, GameState::CUTSCENE };
+            const bool menuState = std::find(std::begin(kWatched), std::end(kWatched), state_) == std::end(kWatched);
             if (menuState && rebindAct_ < 0) {
                 SDL_Event ev{};
                 ev.type = SDL_CONTROLLERBUTTONDOWN; ev.cbutton.which = e.caxis.which; ev.cbutton.button = (Uint8)dir;
@@ -3739,6 +3823,8 @@ void Game::handleEvent(const SDL_Event& e) {
         showToast(lang_ == Lang::PL ? "JĘZYK: POLSKI" : "LANGUAGE: ENGLISH");
         return;
     }
+    titleIdle_ = 0.0f;
+    if (key == SDLK_F4 && !audio_.musicThere(1) && !audio_.musicThere(2)) { showToast(noData()); return; }
     if (key == SDLK_F4) {
         audio_.cycleMusicMode();
         if (state_ == GameState::TITLE) syncMusic();
@@ -3758,6 +3844,7 @@ void Game::handleEvent(const SDL_Event& e) {
         showToast(crtScanlines_ ? "CRT SCANLINES: ON" : "CRT SCANLINES: OFF");
         return;
     }
+    if (key == SDLK_F9 && !artFine_) { showToast(noData()); return; }
     if (key == SDLK_F9) {
         if (westernMode_) displayMode_ = displayMode_ == 3 ? 2 : 3;      // Eastern has only the lines of the PC-98
         syncUltraHiRezAssets();
@@ -3801,6 +3888,8 @@ void Game::handleEvent(const SDL_Event& e) {
             audio_.playSfx(SfxId::MENU_OK);
             duskTo([this] { audio_.stopMusic(); bootNext(); });
         }
+    } else if (state_ == GameState::SHOW) {
+        showKey(isConfirm || isSubKey, key == SDLK_ESCAPE);
     } else if (state_ == GameState::OPENING) {
         if (key == SDLK_ESCAPE) {
             audio_.playSfx(SfxId::MENU_OK);
@@ -3828,6 +3917,8 @@ void Game::handleEvent(const SDL_Event& e) {
         sceneKey(key, isConfirm || (isSubKey && !sceneMenu()));
     } else if (state_ == GameState::JOURNAL) {
         journalKey(key == SDLK_LEFT || key == SDLK_UP ? -1 : key == SDLK_RIGHT || key == SDLK_DOWN ? 1 : 0, isConfirm, isSubKey || key == SDLK_ESCAPE);
+    } else if (state_ == GameState::HEROINE) {
+        heroineKey(key, isConfirm);
     } else if (state_ == GameState::SOUND_TEST) {
         const int TRACKS = AudioEngine::albumSize();
         if (key == SDLK_UP) {
@@ -4182,6 +4273,10 @@ void Game::duskTo(std::function<void()> act) {
 }
 
 void Game::update(float dt) {
+    if (state_ == GameState::HEROINE) {                             // the frame of the guest comes and goes
+        const float want = guest_.purse.girl >= std::max(1, std::atoi(gamedir::line("girls").c_str())) ? 1.0f : 0.0f;
+        guestCard_ = want > guestCard_ ? std::min(want, guestCard_ + dt * 3.0f) : std::max(want, guestCard_ - dt * 4.0f);
+    }
     if (dusk_ >= 0.0f) {
         audio_.tickMusic(dt);
         dusk_ += dt;
@@ -4239,6 +4334,9 @@ void Game::update(float dt) {
         case GameState::BOOT_NIGHTWICK:
         case GameState::BOOT_WESTGATE:
             updateBoot(dt);
+            break;
+        case GameState::SHOW:
+            updateShow(dt);
             break;
         case GameState::OPENING:
             updateOpening(dt);
@@ -4338,6 +4436,7 @@ void Game::bootNext() {
             openingTimer_ = 0.0f;
             openingLastTriggered_ = -1;
             openingFlashTimer_ = 0.0f;
+            if (startShow("OP")) return;
             state_ = GameState::OPENING;
             break;
     }
@@ -4462,7 +4561,11 @@ void Game::updateWorldMap(float dt) {
 }
 
 // also behind the Sound Test, which has no picture of the menu: read here, render() let go of it, and that at every picture (T182)
-void Game::updateTitle(float dt) { if (westernMode_ && state_ == GameState::TITLE && titleScene()) { scT_ += dt; scCam_[2] += dt; } }
+void Game::updateTitle(float dt) {
+    // another game, its menu left alone: the opening once more (TM 0x6E2 counts 100 turns of its cursor)
+    if (state_ == GameState::TITLE && gamedir::maps() && menu_.size() < 2) { if ((titleIdle_ += dt) > 40.0f) { titleIdle_ = 0.0f; duskTo([this] { if (!startShow("OP")) syncMusic(); }); return; } }
+    else titleIdle_ = 0.0f;
+    if (westernMode_ && state_ == GameState::TITLE && titleScene()) { scT_ += dt; scCam_[2] += dt; } }
 // VISUAL.COM dialogue windows print one character per 2 VSyncs (~28 chars/s at the PC-98's 56.4 Hz).
 void Game::updateIntro(float dt) {
     int page = (state_ == GameState::INTRO) ? introPage_ : (state_ == GameState::OUTRO_VS2 ? outroPage_ : cutscenePage_);
@@ -4670,9 +4773,22 @@ void Game::updatePlaying(float dt) {
             carryItems_ = true; carryStageFrom_ = currentStage_;
             const bool white = submapFade_.white;
             const int r10 = r10EndT_; const float px = player_.x, py = player_.y; const bool fr = player_.facingRight;
-            loadStage(submapFade_.dst, false);
+            const MapGate g = submapFade_.gate;
+            const bool stays = guest_.on && submapFade_.dst == currentStage_ && g.x >= 0.0f;     // another room of the same map: all of it goes on
+            if (stays) { player_.swinging = false; camSnap_ = true; }
+            else loadStage(submapFade_.dst, false);
             submapFade_.white = white;
-            player_.hp = std::max(6, submapFade_.keepHp);
+            submapFade_.gate.x = -1.0f;
+            if (g.x >= 0.0f) {                     // a door of several: it says where she comes out
+                player_.x = g.x; player_.y = findFloorY(g.x, std::max(0.0f, g.y - 24.0f));
+                if (guest_.on && (player_.onLadder || player_.y > g.y + 40.0f)) { player_.y = g.y; player_.onGround = false; }     // a ladder or a shaft goes on here
+                camX_ = std::clamp(g.camX - (curViewW() - 640) * 0.5f, stageLeft(), std::max(stageLeft(), (float)(assets_.bg1Map.width * TILE_W - curViewW())));
+                camY_ = std::clamp(g.camY, 0.0f, std::max(0.0f, (float)(assets_.bg1Map.height * TILE_H - VIEW_H)));
+                player_.owlAt(player_.x, player_.y - 60.0f);
+                lastCpX_ = player_.x; lastCpY_ = player_.y;
+                startState_ = captureState();
+            }
+            if (!guest_.on) player_.hp = std::max(6, submapFade_.keepHp);
             if (r10 >= 0) {
                 // STORY10 0xC66: BG10C tiles / map / palette, SetScroll 0,0 + lock; the player stays where he was
                 r10EndT_ = r10;
@@ -4695,7 +4811,10 @@ void Game::updatePlaying(float dt) {
         if (submapFade_.phase != 0) return;
     }
     if (stageBannerTimer_ > 0.0f) stageBannerTimer_ = std::max(0.0f, stageBannerTimer_ - dt);
+    if (areaT_ >= 0.0f) areaT_ = areaT_ > 60.0f ? -1.0f : areaT_ + dt * 56.4f / 3.0f;
     if (freezeTimer_ > 0.0f) freezeTimer_ = std::max(0.0f, freezeTimer_ - dt);
+
+    if (guestWon_) { updateGuestWon(dt); return; }
 
     // 1. On-stage Victory Celebration Pose Sequence (PAGE0 frames 78 -> 79 -> 80 -> 81 fist raised!)
     if (player_.victoryTimer > 0.0f) {
@@ -4777,7 +4896,7 @@ void Game::updatePlaying(float dt) {
     }
 
     bool timerFrozen = wyvernLock() || stage4FloorCollapse_;   // 2A2A stays set until the round ends
-    if (!timerFrozen) stageTimer_ -= dt;
+    if (!timerFrozen) stageTimer_ -= guest_.on ? dt * 18.8f / 14.1f : dt;   // Totsugeki! Mix counts faster ticks
     if (stageTimer_ <= 0.0f) { stageTimer_ = 0.0f; if (!wyvernLock() && !stage4FloorCollapse_) player_.hp = 0; }   // JO 0x42A1: no time-out once 2A2A is set
     // 14.1 Hz cues from JO's per-tick timer routine 0x4286: time-stop tick (0x26) and the low-time warning (0x27,
     // timer <= 0x320 ticks), both every 16 ticks.
@@ -4789,14 +4908,14 @@ void Game::updatePlaying(float dt) {
         ++sfxTick_;
         if ((sfxTick_ & 15) == 0) {
             if (freezeTimer_ > 0.0f) audio_.playSfx(SfxId::SSG_26);
-            if (!timerFrozen && stageTimer_ * 14.1f <= 800.0f) audio_.playSfx(SfxId::SSG_27);
+            if (!timerFrozen && stageTimer_ * 14.1f <= 800.0f) { if (guest_.on) audio_.playOther(0x38); else audio_.playSfx(SfxId::SSG_27); }
         }
     }
     // JO 0x5AFC / 0x5B4D: one extra life (max 99 spare) and effect 0x2D each time the score passes 1000 units
     // (100000 points in the port's x100 scale).
     {
         int block = player_.score / 100000;
-        if (lifeBlock_ < 0 || block < lifeBlock_) lifeBlock_ = block;
+        if (lifeBlock_ < 0 || block < lifeBlock_ || guest_.on) lifeBlock_ = block;   // the program of another game counts for itself
         if (block > lifeBlock_) {
             player_.lives = std::min(100, player_.lives + (block - lifeBlock_));
             lifeBlock_ = block;
@@ -4828,11 +4947,13 @@ void Game::updatePlaying(float dt) {
         else audio_.playQuiet(kLand[(int)groundUnder()], kLandGain[(int)groundUnder()], 0.96f + 0.02f * softRand(5));
     }
     updateEnemies(dt);
+    updateGuest(dt);
     if (currentStage_ == 7) updateMap7Rocks();
     updateStory2Rain(dt);
     updateBoss1(dt);
     updateProjectiles(dt);
     updateCrates(dt);
+    updateStatues(dt);
     updateMachineSfx();
     updateSteps();
     updateWater(dt);
@@ -5160,6 +5281,16 @@ void Game::updatePlaying(float dt) {
     // Real STORY1..10.COM Sub-Map Warp Portals (BG2N->BG2, BG5_1->5_2->5_3, BG6->6_2, BG8->8B->8D, BG9A->9B->9C!)
     if (submapWarp_.active && player_.x > submapWarp_.x0 - 900.0f && player_.x < submapWarp_.x1 + 900.0f && std::abs(player_.y - submapWarp_.y0) < 700.0f)
         assets_.prefetchStageImages(assetDir_, submapWarp_.nextMap);       // near the way out: the next map is read beside the game
+    if (!gates_.empty()) {
+        const bool up = held(Act::UP) || (testHold_ & 4), fresh = up && !gateUp_;
+        gateUp_ = up;
+        for (const MapGate& g : gates_)
+            if (submapFade_.phase == 0 && player_.x >= g.x0 && player_.x <= g.x1 && player_.y - 1.0f >= g.y0 && player_.y - 1.0f <= g.y1 && (!g.door || (fresh && player_.onGround))) {
+                submapFade_.phase = 1; submapFade_.t = 0.0f; submapFade_.dst = g.map; submapFade_.keepHp = player_.hp; submapFade_.white = false; submapFade_.gate = g;
+                if (g.door) audio_.playSfx(SfxId::SSG_21);
+                return;
+            }
+    }
     if (submapWarp_.active &&
         player_.x >= submapWarp_.x0 && player_.x <= submapWarp_.x1 &&
         player_.y >= submapWarp_.y0 && player_.y <= submapWarp_.y1) {
@@ -5307,7 +5438,7 @@ void Game::updatePlaying(float dt) {
         bossLockMinX_ = std::min(bossTrigger_.lockX, std::min(maxSafeLock, bossLockMinX_ + 220.0f * dt));
     }
     int vw = curViewW();
-    float stageMinX = (currentStage_ == 1 && !origCamForTest_) ? 384.0f : 0.0f;   // RUSTY_ORIGCAM: JO's scroll starts at 0
+    float stageMinX = stageLeft();   // RUSTY_ORIGCAM: JO's scroll starts at 0
     float minCamX = bossLocked_ && !arenaFree() ? bossLockMinX_ : stageMinX;
     // the arena scroll eases toward lockX no further than Rusty's x - 28 (bossLockMinX_), so she never starts
     // off-screen (map 2: the trigger at x 3104..3135 lies left of lockX 3136)
@@ -5416,6 +5547,7 @@ void Game::updatePlaying(float dt) {
         if (camSnap_) camY_ = targetCamY;
         else camY_ += (targetCamY - camY_) * std::min(1.0f, dt * 6.0f);
     }
+    holdGuestView(dt);
     // A look up or down, as in Sonic: the right stick, 8 and 2 of the number pad. It moves only what is seen, never the camera of the
     // rules (camY_), so no monster wakes because of it. She stays in the picture; let go, and the view comes back by itself, slower.
     {
@@ -5451,7 +5583,7 @@ void Game::updatePlaying(float dt) {
             player_.vx = player_.vy = 0.0f;
             player_.onGround = true;
         }
-        audio_.playSfx(SfxId::RUSTY_DEATH);   // JO.EXE 0x3a90: API 0x0F stops SE, plays GAMES.PPS #3
+        if (girl()) audio_.playOther(0x100 + guest_.purse.girl * 4 + 3); else audio_.playSfx(SfxId::RUSTY_DEATH);   // JO.EXE 0x3a90: API 0x0F stops SE, plays GAMES.PPS #3
         audio_.stopMusic();
     }
 }
@@ -6230,7 +6362,7 @@ void Game::updatePlayer(float dt) {
     // Port option (from the N3DS port): auto-run - Rusty runs by default and the run button makes her walk.
     if (autoRun_) run = !run;
 
-    if (wyvernLock()) left = right = up = down = run = jumpHeld = false;   // JO: 2A2A / 2A32 clear the input word
+    if (wyvernLock() || girlCasts()) left = right = up = down = run = jumpHeld = false;   // JO: 2A2A / 2A32 clear the input word
 
     if (player_.invulnTimer > 0.0f) player_.invulnTimer -= dt;
     if (player_.shieldTimer > 0.0f) {
@@ -6402,6 +6534,11 @@ void Game::updatePlayer(float dt) {
             if (!isWorldSolid(player_.x + dpx + push * 10.0f, player_.y - 18.0f)) player_.x += dpx;
         }
     }
+    // The breath of a boss, a fan: so many columns every tick, against her own speed (TM 0x5AC9)
+    if (!origPhysics_ && guest_.shove && !player_.onLadder && !player_.swinging && !player_.dying) {
+        const float dpx = guest_.shove * 8.0f * 14.1f * dt;
+        if (!isWorldSolid(player_.x + dpx + (dpx > 0.0f ? 10.0f : -10.0f), player_.y - 18.0f)) player_.x += dpx;
+    }
 
     // Check ladder grab (supports climbing UP, grabbing from middle, AND climbing DOWN from top of ladder!)
     int tx = (int)std::floor(player_.x / TILE_W);
@@ -6480,6 +6617,7 @@ void Game::updatePlayer(float dt) {
         }
     } else {
         player_.crouching = down && !(origPhysics_ && up) && player_.onGround && !player_.onLadder && (player_.hurtTimer <= 0.0f || (origPhysics_ && difficulty_ == 2)) && player_.backdashTimer <= 0.0f;
+        if (lowCeiling()) player_.crouching = true;                  // (only where one walks crouched)
         player_.running = origPhysics_ ? player_.oRunTick
                         : (run && (left || right) && player_.onGround && !player_.crouching);
 
@@ -6492,8 +6630,8 @@ void Game::updatePlayer(float dt) {
         } else if (player_.hurtTimer <= 0.0f) {
             if (player_.whipTimer > 0.0f && player_.onGround) {
                 player_.vx *= 0.6f;
-            } else if (!player_.crouching) {
-                float speed = run ? 245.0f : 162.0f;
+            } else if (!player_.crouching || crawls()) {
+                float speed = run && !player_.crouching ? 245.0f : 162.0f;
                 if (left && !right) {
                     player_.vx = -speed;
                     player_.facingRight = false;
@@ -6590,7 +6728,7 @@ void Game::updatePlayer(float dt) {
         float ny = player_.y + player_.vy * dt;
         const int wasOnPlatform = player_.onGround ? player_.standingPlatform : -1;
         player_.standingPlatform = -1;
-        rollerRideIdx_ = -1;
+        rollerRideIdx_ = guestRide_ = -1;
 
         if (steppedUp) {
             player_.onGround = true;
@@ -6644,6 +6782,19 @@ void Game::updatePlayer(float dt) {
                         player_.y = topY;
                         player_.vy = 0.0f;
                         player_.onGround = true;
+                        landed = true;
+                        break;
+                    }
+                }
+            }
+
+            // 1C2. What the programs of another game let her stand on
+            if (!landed) {
+                for (const auto& s : guestSolids_) {
+                    const float topY = s.y - s.h;
+                    if (std::fabs(player_.x - s.x) < s.hw + footM && prevY <= topY + 12.0f && ny >= topY - 4.0f) {
+                        player_.y = topY; player_.vy = 0.0f; player_.onGround = true;
+                        guestRide_ = s.obj;
                         landed = true;
                         break;
                     }
@@ -6790,7 +6941,7 @@ void Game::updatePlayer(float dt) {
             (soleProbe && ((hitHaz(player_.x - 10.0f, player_.y + 2.0f) && !stone(player_.x + 10.0f)) || (hitHaz(player_.x + 10.0f, player_.y + 2.0f) && !stone(player_.x - 10.0f)))) ||
             hitHaz(player_.x - 10.0f, player_.y - headOff) || hitHaz(player_.x + 10.0f, player_.y - headOff)) {
             hazardForTest_ = true;
-            if (difficulty_ == 2) {
+            if (difficulty_ == 2 && !guest_.on) {
                 // PC-98: JO.EXE 0x42CD -> 0x5BFC sets vitality to 0 unless the hurt timer 29E0 is running.
                 if (player_.invulnTimer <= 0.0f && !godModeForTest_) player_.hp = 0;   // the shield 2604 is not asked there
             } else {
@@ -6798,7 +6949,7 @@ void Game::updatePlayer(float dt) {
                 // player isn't bounced back onto the spikes; he walks off them.
                 float kd = player_.facingRight ? -1.0f : 1.0f;
                 bool wasVuln = player_.invulnTimer <= 0.0f;
-                damagePlayer(difficulty_ == 1 ? 4 : 2, kd);
+                damagePlayer(guest_.on ? 1 : difficulty_ == 1 ? 4 : 2, kd);   // Totsugeki! Mix: one heart (TM 0x5A90)
                 if (wasVuln && player_.invulnTimer > 0.0f) { player_.vy = std::min(player_.vy, 0.0f); player_.vx = 0.0f; }
             }
         }
@@ -6820,7 +6971,7 @@ void Game::updatePlayer(float dt) {
         if (difficulty_ == 2 && player_.y >= mapEnd + (origPhysics_ ? (grovePit ? 0.0f : 48.0f) : 8.5f) && !godModeForTest_) {
             player_.hp = 0;   // PC-98: falling off the bottom kills (JO.EXE 0x5417)
         } else if (player_.y > mapEnd + 40.0f && (difficulty_ != 2 || godModeForTest_)) {
-            damagePlayer(4, -1.0f);
+            damagePlayer(guest_.on ? 1 : 4, -1.0f);
             if (grovePit && (!hasSafeSpot_ || safeY_ > 176.0f || safeX_ < 14728.0f)) { hasSafeSpot_ = true; safeX_ = 14760.0f; safeY_ = 160.0f; }   // the stone at the left edge of the arena
             if (hasSafeSpot_) {
                 player_.x = safeX_;
@@ -6885,9 +7036,9 @@ void Game::updatePlayer(float dt) {
         // 1. Breakable Torches/Candles: checked on EVERY active whip frame (NEVER blocked by whipHitDealt!)
         if (progress >= 0.16f && progress <= 0.86f) {
             for (auto& c : candles_) {
-                if (!c.intact) continue;
+                if (!c.intact || (statues_ && !c.up)) continue;
                 SDL_Rect cr{ (int)c.x - 22, (int)c.y - 28, 44, 52 };
-                if (origPhysics_) {   // type 0x19: half-width 3 columns, height 0x23, HP 5 (the plain whip needs two hits)
+                if (origPhysics_ || statues_) {   // type 0x19: half-width 3 columns, height 0x23, HP 5 (the plain whip needs two hits)
                     if (c.whipSerialHit == player_.whipSerial || !whipLive || !rectOverlap(wbox, SDL_Rect{ (int)c.x - 24, (int)c.y + 22 - 0x23, 48, 0x24 })) continue;
                     c.whipSerialHit = player_.whipSerial;
                     c.hp -= 2 + std::clamp(player_.whipLevel, 1, 3);
@@ -6897,7 +7048,7 @@ void Game::updatePlayer(float dt) {
                     c.intact = false;
                     candleBreakSfx(c);
                     candleBreakFx(c);
-                    spawnExplosion(c.x, c.y, 2);
+                    if (!statues_) spawnExplosion(c.x, c.y, 2);
                     spawnHitSparks(c.x, c.y, 10);
                     const int drop = candleDrop(c);
                     if (drop < 0) continue;
@@ -7011,7 +7162,7 @@ void Game::updatePlayer(float dt) {
         }
     }
 
-    if (player_.hasOwl) {
+    if (player_.hasOwl && !guest_.on) {                     // (in another game: fairyTick)
         player_.owlAcc += dt;
         for (int guard = 0; player_.owlAcc >= kW1Tick && guard < 4; ++guard) { player_.owlAcc -= kW1Tick; owlTick(); }
         const float k = std::clamp(player_.owlAcc / kW1Tick, 0.0f, 1.0f);
@@ -7217,7 +7368,7 @@ int Game::origSpawnOrder(float x, float y, int tid) {
     const int act = kOrigActOfMap[std::clamp(currentStage_, 1, 20)];
     if (origOrderAct_ != act) {
         origOrderAct_ = act; origOrder_.clear();
-        std::ifstream f(assetDir_ + "/scripts/spawn_order.tsv");
+        std::ifstream f(gamedir::at(assetDir_ + "/scripts/spawn_order.tsv"));
         for (std::string l; std::getline(f, l);) {
             SpawnEntry q; int a = 0; unsigned t = 0;
             if (std::sscanf(l.c_str(), "%d\t%d\t%d\t%X\t%d\t%d", &a, &q.col, &q.row, &t, &q.list, &q.idx) == 6 && a == act) { q.tid = (int)t; origOrder_.push_back(q); }
@@ -9505,13 +9656,13 @@ void Game::updateProjectiles(float dt) {
             const SDL_Rect r = ring ? SDL_Rect{ (int)pr.x - 32, (int)pr.y - 32, 64, 32 }   // 0x2C3F: 4 columns to each side, 0x20 lines up
                                     : SDL_Rect{ (int)pr.x - 14, (int)pr.y - 16, 28, 28 };
             for (auto& c : candles_) {
-                if (!c.intact) continue;
+                if (!c.intact || (statues_ && !c.up)) continue;
                 SDL_Rect cr{ (int)c.x - 20, (int)c.y - 26, 40, 48 };
                 if (rectOverlap(r, cr)) {
                     c.intact = false;
                     candleBreakSfx(c);
                     candleBreakFx(c);
-                    spawnExplosion(c.x, c.y, 2);
+                    if (!statues_) spawnExplosion(c.x, c.y, 2);
                     spawnHitSparks(c.x, c.y, 8);
                     const int drop = candleDrop(c);
                     if (drop < 0) continue;
@@ -9729,7 +9880,7 @@ int Game::origTouchDmg(const Enemy& e) const {
 void Game::damagePlayer(int dmg, float knockDir, int from) {
     static const bool logHurt = std::getenv("RUSTY_LOG_HURT") != nullptr;   // test: every touch and the code line it comes from, even with RUSTY_GOD
     if (logHurt) { std::printf("[hurt] line %d dmg %d at %.0f,%.0f feet, scroll %.0f,%.0f\n", from, dmg, player_.x, player_.y, camX_, camY_); std::fflush(stdout); }
-    if (player_.invulnTimer > 0.0f || player_.shieldTimer > 0.0f || godModeForTest_) return;
+    if (player_.invulnTimer > 0.0f || player_.shieldTimer > 0.0f || godModeForTest_ || girlCasts()) return;
     player_.hp = std::max(0, player_.hp - dmg);
     if (difficulty_ == 2) {
         // PC-98: JO 0x3DF2 sets 29E0 = 0x15 (21 ticks) and 260B; while 29E0 >= 0x0F (7 ticks) 0x26D4 drops the
@@ -9932,6 +10083,7 @@ int Game::objBeltStep(float x, float y, int hw) const {
 
 // JO 0x4358 (after the pad's step, before the collision tests): on every other tick a belt adds one column to 2A0B.
 int Game::origBeltStep() {
+    if (guest_.shove) return guest_.shove;                                 // TM 0x5AC9: before the belts, and on every tick
     if (!stageHasConveyors()) return 0;
     if (static bool once = std::getenv("RUSTY_LOG_DRAW") != nullptr; once) {   // test: where the belts lie
         once = false;
@@ -10039,7 +10191,7 @@ void Game::origPhysicsTick(float dt, bool left, bool right, bool up, bool run, b
         const bool whipLock = p.oWhipLock;   // 25FB = FF: no turn and no step either (0x381E, 0x38EE; DIAG m9_50, tick 157)
         p.oWhipLock = false;
         if (whipNow) {
-            if (++p.oWhipCnt >= 8) { p.oWhipCnt = 0; p.whipTimer = 0.0f; p.oWhipLock = p.oAirFlag && !p.oFloorHit; }
+            if (++p.oWhipCnt >= (girl() ? girl()->ticks : 8)) { p.oWhipCnt = 0; p.whipTimer = 0.0f; p.oWhipLock = p.oAirFlag && !p.oFloorHit; }
             else p.whipTimer = std::max(p.whipTimer, 2.0f / kTk);   // the counter, not the clock, ends it
         } else {
             p.oWhipCnt = 0;
@@ -10141,9 +10293,9 @@ void Game::origPhysicsTick(float dt, bool left, bool right, bool up, bool run, b
             int face = p.facingRight ? 1 : -1;
             if (pad != 0 && !whip && !whipLock) face = pad;  // 0x38E0
             const bool crouch = p.crouching;
-            const bool runTick = pad != 0 && !crouch && (run || up);
+            const bool runTick = pad != 0 && !crouch && (run || up), stays = crouch && !crawls();
             int base = 0;                                     // 0x3816 / 0x3856: no step against the speed
-            if (pad != 0 && !crouch && !whip && !whipLock && !(pad < 0 && p.oMom > 0) && !(pad > 0 && p.oMom < 0)) base = pad;
+            if (pad != 0 && !stays && !whip && !whipLock && !(pad < 0 && p.oMom > 0) && !(pad > 0 && p.oMom < 0)) base = pad;
             // A fall that ends exactly on the floor row leaves 29F6 set for one more tick, which still takes the air step
             // 25F3 (0 after walking off a ledge: DIAG map 4; 1 after a jump: DIAG round 8) and skips the run (0x2D5F).
             const bool airStep = p.oAirFlag && !(p.onGround && landedHit);
@@ -10538,6 +10690,7 @@ SDL_Rect Game::orbPickupBox() const {
 // DIAG, round 4: the tick 25FB reaches 3 also writes the slot (0x268D runs after the objects), and the wisp it
 // overlaps dies in the next tick's object pass. PC-98 physics replays that delay; modern physics hits at once.
 bool Game::whipHitLive() const {
+    if (girl()) return girlBlow().w > 0;
     const int lo = player_.whipDir == WhipDir::UP ? 4 : 3;
     if (origPhysics_) { const int c = player_.oWhipSlot; return c >= lo && c <= 6; }
     const int wc = whipCel();
@@ -10944,9 +11097,9 @@ void Game::enemyDeathSfx(int tid, SfxId orig) {
             const SfxId body = newSfx() ? enemyBreakSfx(act, tid & 0x7F) : SfxId::EXPLODE_SMALL;
             if (newSfx() && act == 3 && (tid & 0x7F) == 0x40) {   // the dead women of the chapel have a voice of their own
                 audio_.playSfx(SfxId::WAIL_F, 0.94f + 0.03f * softRand(5));
-                audio_.playSfx(body, 1.0f, 0.55f);
-                return;
+                return;                                            // their burst comes with the picture, see 0x240 (T315)
             }
+            if (newSfx() && act == 2 && (tid & 0x7F) == 0x40) { audio_.playSfx((SfxId)((int)SfxId::DEATH_BONE + d.family), d.pitch); return; }   // so does the zombies'
             if (newSfx() && act == 8 && ((tid & 0x7F) == 0x4A || (tid & 0x7F) == 0x4C)) { audio_.playSfx(SfxId::CENTAUR_DEATH, 0.95f + 0.03f * softRand(4)); return; }   // the centaur of bones (T291)
             if (newSfx() && enemyBreakSfx(act, tid & 0x7F) >= SfxId::PETALS_1 && enemyBreakSfx(act, tid & 0x7F) <= SfxId::PETALS_4 && act != 7) { audio_.playSfx(SfxId::IMP_DEATH, 0.93f + 0.04f * softRand(5)); audio_.playQuiet(body, 0.30f); return; }   // the winged imps (T295)
             const float gain = body == SfxId::BEAST_A ? 0.6f : 1.0f;      // the cat women: two cries at once, too loud for the first thing one meets
@@ -11179,11 +11332,20 @@ void Game::origTick(Enemy& e) {
         } else if (e.ost == 1) {                            // 0x3831: walks; after 200 ticks sinks back (HP 255)
             groundStop(); gravity();
             if (e.onGround) {
+                // In 1993 it walks on against a wall until its time is up; ours turns back (T316). The PC-98 ways keep the old one.
+                if (e.hitWall && !origPhysics_ && difficulty_ != 2) e.ang = (e.ang + 0x80) & 0xFF;
                 walk(e.o13);
                 if (e.ot >= 200) { origSetState(e, 3, 3); setHp(255); voice(SfxId::GRAVE_RISE, 0.35f, 0.8f, 0.5f); }
             }
         } else if (e.ost == 2) {                            // 0x3859: death pose, explosion after 10 ticks
-            if (e.ot >= 10) { enemyBreakFx(e, e.tid); e.oFx = 1; e.tid = 0x12 + joRand(3); e.osub = 0xFF; e.oanim = 0; return; }
+            if (e.ot >= 10) {
+                enemyBreakFx(e, e.tid); e.oFx = 1; e.tid = 0x12 + joRand(3); e.osub = 0xFF; e.oanim = 0;
+                if (newSfx() && e.x > camX_ - 48.0f && e.x < camX_ + curViewW() + 48.0f) {   // silent in 1993: it bursts and sinks into ash (T315)
+                    audio_.playSfx(SfxId::EXPLODE_SMALL, 1.0f, act == 3 ? 0.55f : 1.0f);
+                    audio_.playQuiet(SfxId::HISS, 0.42f, 0.84f + 0.02f * softRand(4));   // on a voice of its own: the blast would push it out
+                }
+                return;
+            }
         }
         break;
     case 0x13F:  // ENEMY1 behaviour 20 (0x37DE / 0x3809): walker, faces the player every 16 ticks; falls in s1
@@ -11331,8 +11493,8 @@ void Game::origTick(Enemy& e) {
         int t = e.ot & 0x1F;
         e.ot = t;
         if (t >= 8 && t < 0x18) { if (e.fall != -6) --e.fall; if (t % 4 == 0) voice(SfxId::WING_BEAT, 0.34f, 0.85f, 0.2f); }   // it climbs on its wings and sinks without them
-        if (t == 1) voice(SfxId::WRAITH_AIR, 0.34f, 1.0f, 1.6f);
         else if (e.fall != 6) ++e.fall;
+        if (t == 1) voice(SfxId::WRAITH_AIR, 0.34f, 1.0f, 1.6f);
         vy = (float)e.fall;
         walk(e.o13);
         break;
@@ -11947,6 +12109,7 @@ bool Game::updateOrigEnemy(Enemy& e, float dt) {
 }
 
 SDL_Rect Game::getWhipHitbox() const {
+    if (girl()) return girlBlow();
     // JO 0x25FD (attack slot 0 via 0x4211): centre column x+7 (x-7 facing left), half-width 8 columns, bottom at
     // feet-30 (+16 crouching), height 8. Up-whip (25FC): centre x, half-width 1 column, bottom feet-46, height 50.
     // The port's whip levels lengthen the far end; diagonal lashes are SCIV/SotN extras with their own boxes.
@@ -12017,6 +12180,7 @@ bool Game::lashTouches(const std::vector<SDL_Rect>& lash, const Enemy& e) const 
 }
 
 SDL_Rect Game::getWhipHitboxLoose() const {
+    if (girl()) return girlBlow();
     // The port's old generous whip box, kept for objects the original does not have (candles, crates) and the
     // ring grab, whose box was tuned with the swing.
     int extraReach = (std::clamp(player_.whipLevel, 1, 3) - 1) * 18;
@@ -12078,7 +12242,7 @@ void Game::renderDebugOverlay() {
     SDL_Rect box{ 4, 48, w + 12, n * 15 + 6 };
     SDL_RenderFillRect(r_, &box);
     for (int i = 0; i < n; ++i)
-        assets_.font.drawText(r_, l[i], 10, 51 + i * 15, i == 0 ? SDL_Color{255, 232, 142, 255} : SDL_Color{190, 235, 190, 255}, 1, false);
+        assets_.font.drawText(r_, l[i], 10, 51 + i * 15, i == 0 ? look::ink(255, 232, 142) : SDL_Color{190, 235, 190, 255}, 1, false);
 }
 
 void Game::renderState() {
@@ -12091,10 +12255,12 @@ void Game::renderState() {
         case GameState::BOOT_NIGHTWICK:
         case GameState::BOOT_WESTGATE:  renderBootFilm(); break;
         case GameState::OPENING:         renderOpening(); break;
+        case GameState::SHOW:            renderShow(); break;
         case GameState::TITLE:           renderTitle(); break;
         case GameState::SOUND_TEST:      renderSoundTest(); break;
         case GameState::INTRO:           renderIntro(); break;
         case GameState::WORLD_MAP:       renderWorldMap(); break;
+        case GameState::HEROINE:         renderHeroines(); break;
         case GameState::JOURNAL:         renderJournal(); break;
         case GameState::SCENE:           renderScene(); break;
         case GameState::PLAYING:         tweenBegin(); renderPlaying(); tweenEnd(); break;
@@ -12147,11 +12313,11 @@ void Game::render() {
         SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
         const int ty = state_ == GameState::SCENE ? 14 : SCREEN_H - 36;   // the camp has its words below
         SDL_Rect box{ tw / 2 - 210, ty, 420, 24 };
-        SDL_SetRenderDrawColor(r_, 12, 8, 24, 228);
+        look::pen(r_, 12, 8, 24, 228);
         SDL_RenderFillRect(r_, &box);
-        SDL_SetRenderDrawColor(r_, 218, 172, 82, 255);
+        look::pen(r_, 218, 172, 82, 255);
         SDL_RenderDrawRect(r_, &box);
-        assets_.font.drawText(r_, toastText_, tw / 2, ty + 5, {255, 232, 142, 255}, 1, true);
+        assets_.font.drawText(r_, toastText_, tw / 2, ty + 5, look::ink(255, 232, 142), 1, true);
     }
 
     if (target) {
@@ -12193,7 +12359,7 @@ void Game::render() {
 bool Game::storyCard(int picture) {
     if (!assets_.gothicFont.ok()) return false;
     if (storyCards_.empty()) {
-        std::ifstream f(assetDir_ + "/scripts/story_cards.tsv");
+        std::ifstream f(gamedir::at(assetDir_ + "/scripts/story_cards.tsv"));
         std::string s; int card = 0;
         while (std::getline(f, s)) {
             if (!s.empty() && s.back() == '\r') s.pop_back();
@@ -12597,7 +12763,20 @@ void Game::renderBootCopyright() {
         { "EASTERN REMASTER", 0 }, { nullptr, 0 }, { "TEKSTY NA PODSTAWIE ANGIELSKIEGO PRZEKŁADU GRUPY", 2 }, { "46 OKUMEN", 0 }, { nullptr, 0 }, { nullptr, 0 },
         { "DARMOWY PROJEKT FANOWSKI, ILIDANS01, 2026-2027. NIE NA SPRZEDAŻ.", 2 } };
     const Ln* ln = westernMode_ ? (pl ? kWestPl : kWestEn) : (pl ? kEastPl : kEastEn);
-    const int n = westernMode_ ? (int)(sizeof kWestEn / sizeof *kWestEn) : (int)(sizeof kEastEn / sizeof *kEastEn);
+    int n = westernMode_ ? (int)(sizeof kWestEn / sizeof *kWestEn) : (int)(sizeof kEastEn / sizeof *kEastEn);
+    // another game brings its own, card1=tone,words EN|words PL; a dash: half a line of nothing; W or E before the tone: only in that edition
+    std::vector<std::string> said; std::vector<Ln> own;
+    said.reserve(64);
+    for (int i = 1; i < 64; ++i) {
+        std::string l = gamedir::line("card" + std::to_string(i));
+        if (l.empty()) break;
+        if (l[0] == 'W' || l[0] == 'E') { if ((l[0] == 'W') != westernMode_) continue; l.erase(0, 1); }
+        if (l == "-") { own.push_back({ nullptr, 0 }); continue; }
+        const size_t bar = l.find('|');
+        said.push_back(bar == std::string::npos ? l.substr(2) : pl ? l.substr(bar + 1) : l.substr(2, bar - 2));
+        own.push_back({ said.back().c_str(), l[0] - '0' });
+    }
+    if (!own.empty()) { ln = own.data(); n = (int)own.size(); }
     SDL_SetRenderDrawColor(r_, 0, 0, 0, 255);
     SDL_RenderClear(r_);
     // it comes and goes in eight steps, as a palette does
@@ -12684,6 +12863,7 @@ void Game::renderBootDisclaimer() {
 
 void Game::renderTitle() {
     if (twoScreens()) { renderTitleSmall(); return; }
+    if (renderGuestTitle()) return;
     SDL_Rect full{ 0, 0, SCREEN_W, SCREEN_H };
     if (westernMode_ && titleScene()) {
         drawTitleScene();
@@ -12735,7 +12915,7 @@ void Game::renderTitle() {
     assets_.font.drawText(r_,
         westernMode_ ? Loc::GAME_SUBTITLE_WEST.get(lang_) : Loc::GAME_SUBTITLE_ORIG.get(lang_),
         SCREEN_W / 2, 226,
-        westernMode_ ? SDL_Color{255, 216, 128, 255} : SDL_Color{180, 220, 255, 255}, 1, true);
+        westernMode_ ? look::ink(255, 216, 128) : SDL_Color{180, 220, 255, 255}, 1, true);
 
     menuOpenFor(GameState::TITLE);
     if (menu_.size() > 1) {   // a sub-page (New Game, Options...): dim the picture behind it
@@ -12821,18 +13001,18 @@ void Game::renderSoundTest() {
     SDL_RenderFillRect(r_, &full);
 
     SDL_Rect box{ 24, 8, SCREEN_W - 48, SCREEN_H - 16 };
-    SDL_SetRenderDrawColor(r_, 10, 8, 22, 255);
+    look::pen(r_, 10, 8, 22, 255);
     SDL_RenderFillRect(r_, &box);
-    SDL_SetRenderDrawColor(r_, 196, 152, 74, 255);
+    look::pen(r_, 196, 152, 74, 255);
     SDL_RenderDrawRect(r_, &box);
     SDL_Rect inner{ 27, 11, SCREEN_W - 54, SCREEN_H - 22 };
-    SDL_SetRenderDrawColor(r_, 92, 66, 34, 255);
+    look::pen(r_, 92, 66, 34, 255);
     SDL_RenderDrawRect(r_, &inner);
 
-    assets_.font.drawText(r_, pl ? "TEST DŹWIĘKU" : "SOUND TEST", SCREEN_W / 2, 18, SDL_Color{ 255, 216, 128, 255 }, 1, true);
+    assets_.font.drawText(r_, pl ? "TEST DŹWIĘKU" : "SOUND TEST", SCREEN_W / 2, 18, look::ink(255, 216, 128), 1, true);
     std::string mode = std::string(pl ? "MUZYKA: " : "MUSIC: ") + "◄ " + audio_.musicModeShort() + " ►";
     assets_.font.drawText(r_, mode, SCREEN_W - 44 - assets_.font.measureWidth(mode), 18, SDL_Color{ 168, 222, 255, 255 }, 1, false);
-    SDL_SetRenderDrawColor(r_, 92, 66, 34, 255);
+    look::pen(r_, 92, 66, 34, 255);
     SDL_RenderDrawLine(r_, 40, 36, SCREEN_W - 40, 36);
 
     const int TRACKS = AudioEngine::albumSize();
@@ -12846,26 +13026,26 @@ void Game::renderSoundTest() {
         const int y = 44 + row * 17;
         if (sel) {
             SDL_Rect hl{ 36, y - 3, SCREEN_W - 72, 16 };
-            SDL_SetRenderDrawColor(r_, 60, 40, 24, 255);
+            look::pen(r_, 60, 40, 24, 255);
             SDL_RenderFillRect(r_, &hl);
         }
-        const SDL_Color col = playing ? SDL_Color{ 120, 255, 160, 255 } : (sel ? SDL_Color{ 255, 224, 98, 255 } : SDL_Color{ 214, 214, 230, 255 });
+        const SDL_Color col = playing ? SDL_Color{ 120, 255, 160, 255 } : (sel ? look::ink(255, 224, 98) : SDL_Color{ 214, 214, 230, 255 });
         char num[8]; std::snprintf(num, sizeof(num), "%02d", i + 1);
         if (sel) assets_.font.drawText(r_, "►", 42, y, col, 1, false);
         assets_.font.drawText(r_, num, 58, y, col, 1, false);
-        assets_.font.drawText(r_, audio_.trackName(tid), 84, y, col, 1, false);
+        assets_.font.drawText(r_, audio_.songName(tid, pl), 84, y, col, 1, false);
         if (playing) assets_.font.drawText(r_, "♪", SCREEN_W - 56, y, col, 1, false);
     }
-    SDL_SetRenderDrawColor(r_, 92, 66, 34, 255);
+    look::pen(r_, 92, 66, 34, 255);
     SDL_RenderDrawLine(r_, 40, 184, SCREEN_W - 40, 184);
 
     renderChannelBars(40, 192, SCREEN_W - 80, 8);
 
-    SDL_SetRenderDrawColor(r_, 92, 66, 34, 255);
+    look::pen(r_, 92, 66, 34, 255);
     SDL_RenderDrawLine(r_, 40, 364, SCREEN_W - 40, 364);
     const std::string ok = okKey(), back = backKey();
     const std::string bar = ok + (pl ? ": ODTWÓRZ     ◄ ►: MUZYKA     " : ": PLAY     ◄ ►: MUSIC     ") + back + (pl ? ": WSTECZ" : ": BACK");
-    assets_.font.drawText(r_, bar, SCREEN_W / 2, 372, SDL_Color{ 176, 150, 110, 255 }, 1, true);
+    assets_.font.drawText(r_, bar, SCREEN_W / 2, 372, look::ink(176, 150, 110), 1, true);
 }
 
 void Game::drawPortraitFrame(int x, int y, int w, int h) {
@@ -12904,7 +13084,7 @@ void Game::renderIntro() {
     SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
     int reveal = (int)introCharTimer_;
     SDL_Rect dlg{ 18, 296, SCREEN_W - 36, 94 };
-    SDL_SetRenderDrawColor(r_, 12, 8, 24, 240);
+    look::pen(r_, 12, 8, 24, 240);
     SDL_RenderFillRect(r_, &dlg);
     SDL_SetRenderDrawColor(r_, 208, 166, 86, 255);
     SDL_RenderDrawRect(r_, &dlg);
@@ -13090,7 +13270,7 @@ void Game::renderWorldMap() {
         if (const TrueDots dots{ r_, assets_.font }) renderFootSmall({ th, lbl }, 1);
         else {
         SDL_Rect botBar{ 28, SCREEN_H - 40, SCREEN_W - 56, 30 };
-        SDL_SetRenderDrawColor(r_, 12, 8, 24, 200);
+        look::pen(r_, 12, 8, 24, 200);
         SDL_RenderFillRect(r_, &botBar);
         SDL_SetRenderDrawColor(r_, 208, 166, 82, 255);
         SDL_RenderDrawRect(r_, &botBar);
@@ -13098,7 +13278,7 @@ void Game::renderWorldMap() {
         if (!th.empty()) {
             const int w = assets_.font.measureWidth(th) + 24;
             SDL_Rect bar{ SCREEN_W / 2 - w / 2, SCREEN_H - 66, w, 22 };
-            SDL_SetRenderDrawColor(r_, 12, 8, 24, 200);
+            look::pen(r_, 12, 8, 24, 200);
             SDL_RenderFillRect(r_, &bar);
             assets_.font.drawText(r_, th, SCREEN_W / 2, SCREEN_H - 62, {214, 206, 190, 255}, 1, true);
         }
@@ -13640,8 +13820,8 @@ void Game::renderPlaying() {
     viewY_ = (int)std::lround(camY_) + shakeY + quakeY_;
     // A lift and the camera that follows it keep an even distance, but rounded each for itself they step a line to and fro
     // on the screen. So while a lift carries Rusty the row of her feet is what is rounded, and it holds until it is really left.
-    if (player_.onGround && !player_.swinging && !bossLocked_ && player_.standingPlatform >= 0 && player_.standingPlatform < (int)platforms_.size() &&
-        platforms_[player_.standingPlatform].kind != 0) {
+    if (player_.onGround && !player_.swinging && !bossLocked_ && (guestRide_ >= 0 || (player_.standingPlatform >= 0 && player_.standingPlatform < (int)platforms_.size() &&
+        platforms_[player_.standingPlatform].kind != 0))) {
         float rdx, rdy; rideDrawOffset(rdx, rdy);
         const float fy = player_.y + rdy, row = fy - camY_;
         const bool fresh = rideRow_ == -9999;
@@ -13658,6 +13838,29 @@ void Game::renderPlaying() {
         rideView_ = v; rideCam_ = camY_;
         viewY_ = v + shakeY + quakeY_;
     } else rideRow_ = -9999;
+    // To the side the same, for what goes sideways in the maps of another game: her column holds on the screen, and what carries her is
+    // drawn at a whole distance from her (drawPieces), or the two and the view each round for themselves and shake against each other.
+    guestHoldX_ = guestHoldY_ = 0.0f;
+    const GuestSolid* under = nullptr;
+    if (guestRide_ >= 0 && player_.onGround && !player_.dying) for (const auto& s : guestSolids_) if (s.obj == guestRide_) under = &s;
+    if (under) {
+        const float col = player_.x - camX_, apart = player_.x - under->x;
+        const bool fresh = rideCol_ == -9999;
+        if (std::fabs(col - (float)rideCol_) > 0.9f) rideCol_ = (int)std::lround(col);
+        if (fresh || std::fabs(apart - (float)rideApart_) > 0.9f) rideApart_ = (int)std::lround(apart);
+        const float went = camX_ - rideCamX_;
+        int v = fresh ? (int)std::lround(camX_) : rideViewX_;
+        if (!fresh && std::fabs(went) > 0.004f) {
+            const int with = (int)std::lround(player_.x) - rideCol_;
+            v = went > 0.0f ? std::max(rideViewX_, with) : std::min(rideViewX_, with);
+        }
+        if (std::fabs((float)v - camX_) > 0.95f) v = (int)std::lround(camX_);
+        rideViewX_ = v; rideCamX_ = camX_;
+        viewX_ = v + shakeX + quakeX_;
+        guestHoldX_ = (float)((int)std::lround(player_.x) - rideApart_) - under->x;
+        guestHoldY_ = (float)std::lround(player_.y) - (under->y - under->h);
+        if (std::fabs(guestHoldY_) > 2.0f) guestHoldY_ = 0.0f;
+    } else rideCol_ = -9999;
     viewY_ += (int)std::lround(cryptDescent(player_.x) * 0.6f) + (int)std::lround(lookY_);
 
     VIEW_H = playLines();
@@ -13719,7 +13922,7 @@ void Game::renderPlaying() {
         SDL_RenderSetClipRect(r_, &was);
     }
     renderTilemap();
-    if (currentStage_ >= 19) renderHall(0);
+    if (currentStage_ == 19 || currentStage_ == 20) renderHall(0);
     if (hallGrab_) { platform::layersEnd(r_); SDL_RenderSetClipRect(r_, nullptr); uhr::tall = false; return; }     // only the hall, without anyone in it
     renderGiantBody();
     platform::layersEnd(r_);
@@ -13754,6 +13957,7 @@ void Game::renderPlaying() {
     SDL_Texture* objTex = assets_.objectsSheet.tex(westernMode_);
     for (size_t ci = 0; ci < candles_.size(); ++ci) {
         const auto& c = candles_[ci];
+        if (statues_) { renderStatue(c); continue; }
         if (!c.intact) continue;
         int sx = (int)std::lround(c.x) - viewX_;
         int sy = HUD_H + (int)std::lround(c.y) - viewY_;
@@ -13913,14 +14117,17 @@ void Game::renderPlaying() {
     // 9, 10 (drawn before Rusty) and 5 in rounds 2, 5, 6, 8 (drawn over him, JO 0x4601).
     const bool bossOver = kEnemyDrawLayer[kOrigActOfMap[std::clamp(currentStage_, 1, 20)]][0x2F] == 5;
     renderEnemies(0);
+    renderGuest(0);
     if (!bossOver) renderBoss1();
     renderPlayerWater();
     if (bossOver) renderBoss1();
     renderBossExtras();
+    renderGuest(5);
     renderEnemies(5);   // JO 0x4601: layer-5 objects over Rusty
     renderMap7Rocks();  // ENEMY5 0x48 / 0x49, layer 5
     renderMap6Boulders();   // ENEMY5 0x4D, layer 5
     renderEnemies(3);   // JO 0x4644: layer-3 objects last
+    renderGuest(3);
     renderWade();       // ENEMY6 0x3F, layer 3
     renderPickFx();
     renderHitBoxes();
@@ -14242,6 +14449,7 @@ void Game::renderPlaying() {
             vw / 2, HUD_H + 62, {255, 222, 120, 255}, 1, true);
     }
 
+    if (gamedir::maps()) { renderAreaPlate(vw); if (guestWonT_ > 0.0f && state_ != GameState::GAME_OVER) renderWordPlate("CLEAR", vw, HUD_H / 2 + 88, 255); }
     SDL_RenderSetClipRect(r_, nullptr);
     renderHud();
     if (state_ == GameState::PLAYING) renderMapView(vw);
@@ -14833,6 +15041,23 @@ void Game::renderWestBackdrop() {
     }
 }
 
+// The far away of another game: planes of its own, from far to near. Mountains stand on their line of the map; what drifts (clouds) climbs slower than the view.
+void Game::renderFarPlanes() {
+    const int vw = curViewW();
+    const SDL_Rect all{ 0, HUD_H, vw, VIEW_H };
+    SDL_SetRenderDrawColor(r_, assets_.farSky.r, assets_.farSky.g, assets_.farSky.b, 255);
+    SDL_RenderFillRect(r_, &all);
+    for (const Assets::FarPlane& p : assets_.farPlanes) {
+        const int y = HUD_H + p.line - (int)std::floor(viewY_ * (p.drift != 0.0f ? 0.6f : 1.0f));
+        const int gone = (int)std::floor((float)viewX_ * p.share + globalTime_ * p.drift) % p.w;
+        for (int x = (vw - 640) / 2 - gone - (gone < 0 ? p.w : 0) - p.w; x < vw; x += p.w) {
+            if (x + p.w <= 0) continue;
+            const SDL_Rect dst{ x, y, p.w, p.h };
+            SDL_RenderCopy(r_, p.art, nullptr, &dst);
+        }
+    }
+}
+
 void Game::renderParallaxBackground() {
     int vw = curViewW();
     // Debug: RUSTY_DEBUG_SKY=1 replaces the background with bright magenta so every transparent pixel of the
@@ -14845,6 +15070,7 @@ void Game::renderParallaxBackground() {
         return;
     }
     if (westernMode_ && !(assets_.westBackdrop.empty() && assets_.westBackdropTall.empty())) { renderWestBackdrop(); return; }
+    if (farOn()) { renderFarPlanes(); return; }
     if (origBackdropOn()) {
         renderOrigBackdrop();
         return;
@@ -15001,11 +15227,13 @@ void Game::renderGiantBody() {
     if (assets_.uhrCells) SDL_SetTextureColorMod(assets_.uhrCells, m, mg, mb);
     // a blow: the whole of him in turned colours; without a second set of cells, in red light. Once only: he fills half the screen, and that must not flicker
     const int struck = show_.dying() || boss_.defeated ? 0 : hitTick(boss_.inv);
-    const bool blow = struck == 4 && hitNegative(struck), turned = blow && assets_.uhrCellsNeg && assets_.uhrCells;
-    SDL_Texture* const cells = turned ? assets_.uhrCellsNeg : assets_.uhrCells;
+    const bool blow = struck == 4 && hitNegative(struck), fine = uhr::on && assets_.uhrCells, card = blow && !fine && platform::traits().turnColours, turned = card || (blow && fine && assets_.uhrCellsNeg);
+    SDL_Texture* const cells = turned && !card ? assets_.uhrCellsNeg : assets_.uhrCells;
     SDL_Texture* const low[3] = { assets_.bg1Tiles.texWest, assets_.bg1TilesSky.texWest, assets_.bg1SkyVar };
     if (blow && !turned) for (SDL_Texture* t : low) if (t) SDL_SetTextureColorMod(t, 255, 82, 82);
-    const int cuts = coarse() ? 1 : 4, step = TILE_H * 2 / cuts;                 // each row of cells in strips: he bends smoothly
+    if (!fine && !blow) for (SDL_Texture* t : low) if (t) SDL_SetTextureColorMod(t, m, mg, mb);
+    if (card) platform::traits().turnColours(r_, true);
+    const int cuts = coarse() ? 2 : 4, step = TILE_H * 2 / cuts;                 // each row of cells in strips: he bends smoothly
     for (int ty = 0; ty < 11; ++ty)
         for (int col = 0; col < 20; ++col) {
             const uint8_t tid = kLastBossFace[ty * 20 + col];
@@ -15013,25 +15241,25 @@ void Game::renderGiantBody() {
             const size_t ci = lastBossFaceCell(ty, col);
             const uint16_t cut = ci < assets_.bg1SkyMask.size() ? assets_.bg1SkyMask[ci] : 0;
             const int uc = assets_.uhrCellAt(ci, tid, cut, tileAnimTick_);
-            if (uc < 0) {
-                const SDL_FPoint q = giantPoint((float)(col * TILE_W), (float)(ty * TILE_H * 2));
-                drawMapCell(tid, cut, (int)std::lround(q.x + shake), (int)std::lround(q.y * 0.5f));
-                continue;
-            }
+            SDL_Rect from{ (uc % 64) * TILE_W, (uc / 64) * TILE_H * 2, TILE_W, TILE_H * 2 };
+            SDL_Texture* const sheet = uc >= 0 ? cells : lowCell(tid, cut, from);       // without the 400 lines the cells of 200 stretch just the same (T318)
+            if (!sheet) continue;
+            const int part = from.h / cuts;
             const float mid = (col + 0.5f) * TILE_W;
             for (int k = 0; k < cuts; ++k) {
                 const float y0 = (float)(ty * TILE_H * 2 + k * step);
                 const SDL_FPoint a = giantPoint((float)(col * TILE_W), y0), b = giantPoint((float)((col + 1) * TILE_W), y0);
-                const float ya = std::round(giantPoint(mid, y0).y) * 0.5f, yb = std::round(giantPoint(mid, y0 + step).y) * 0.5f;
+                const float line = fine ? 1.0f : 0.5f, ya = std::round(giantPoint(mid, y0).y * line) * 0.5f / line, yb = std::round(giantPoint(mid, y0 + step).y * line) * 0.5f / line;
                 if (ya >= sky.y + sky.h || yb <= ya) continue;
-                const SDL_Rect us{ (uc % 64) * TILE_W, (uc / 64) * TILE_H * 2 + k * step, TILE_W, step };
+                const SDL_Rect us{ from.x, from.y + k * part, TILE_W, part };
                 const float xa = std::round(a.x) + shake, xb = std::round(b.x) + shake;
                 const SDL_FRect d{ xa, ya, xb - xa, yb - ya };
-                SDL_RenderCopyF(r_, cells, &us, &d);
+                SDL_RenderCopyF(r_, sheet, &us, &d);
             }
         }
+    if (card) platform::traits().turnColours(r_, false);
     if (assets_.uhrCells) SDL_SetTextureColorMod(assets_.uhrCells, 255, 255, 255);
-    if (blow && !turned) for (SDL_Texture* t : low) if (t) SDL_SetTextureColorMod(t, 255, 255, 255);
+    if (!fine || (blow && !turned)) for (SDL_Texture* t : low) if (t) SDL_SetTextureColorMod(t, 255, 255, 255);
     renderGiantEyes();
     SDL_RenderSetClipRect(r_, &was);
 }
@@ -15455,6 +15683,7 @@ static const int8_t kPushDraw[2][8][3] = {
     { {2,-1,1}, {35,0,0}, {0,0,-5}, {1,0,-6}, {6,-1,1}, {34,0,0}, {4,0,-5}, {5,0,-6} } };   // raw: dx * 29EF
 
 int Game::playerBodyFrame() const {
+    if (girl()) return girlCel();
     int base = player_.facingRight ? 39 : 0;
     int frame = base + 0;
 
@@ -15463,9 +15692,9 @@ int Game::playerBodyFrame() const {
         frame = base + (player_.onGround ? 33 : 32);
         if (origPhysics_)   // JO 0x28D7: 0x1F + ticks / 4
             frame = base + 31 + std::clamp((int)((kDeathTicks / 14.1f + kDeathFade - player_.deathTimer) * 14.1f + 0.01f) / 4, 0, 2);
-    } else if (player_.victoryTimer > 0.0f || wf_.phase == 4) {
+    } else if (player_.victoryTimer > 0.0f || wf_.phase == 4 || guestWon_) {
         // Real PC-98 4-Frame Victory Celebration Pose (78 -> 79 -> 80 -> 81 fist raised to sky!)
-        float el = (wf_.phase == 4) ? wf_.t / 14.1f : kVictoryLen - player_.victoryTimer;
+        float el = guestWon_ ? guestWonT_ : (wf_.phase == 4) ? wf_.t / 14.1f : kVictoryLen - player_.victoryTimer;
         if (el < 0.25f) frame = 78;
         else if (el < 0.50f) frame = 79;
         else if (el < 0.78f) frame = 80;
@@ -15571,10 +15800,15 @@ SDL_Texture* Game::capeOf(int cel, int body, bool front, bool solid, SDL_Rect& a
 }
 
 void Game::renderPlayer() {
+    // the guest in another game is the Rusty of the West, whatever that game has of its own
+    struct Look { bool& w; bool was; ~Look() { w = was; } } look{ westernMode_, westernMode_ };
+    if (guest_.on && !girl() && assets_.page0.texWest) westernMode_ = true;
     struct DrawAt { Player& p; float x, y; ~DrawAt() { p.x = x; p.y = y; } } drawAt{player_, player_.x, player_.y};
     { float rdx, rdy; rideDrawOffset(rdx, rdy); player_.x += rdx; player_.y += rdy; stepDrawOffset(rdx, rdy); player_.x += rdx; player_.y += rdy;
       if (static const bool lg = std::getenv("RUSTY_LOG_DRAW") != nullptr; lg) std::printf("[draw] %.2f %.2f cam %d col %.0f belt %d view %d camY %.2f\n", player_.x, player_.y, viewX_, drawAt.x, player_.oBeltWas, viewY_, camY_); }
     player_.y += cryptDescent(player_.x);
+    if (guest_.on) renderFairy();
+    if (girl()) { renderGirl(); return; }
     // JO 0x22BF: every cel has its own offset (DS:0x263E, 8 px columns / px) from the sprite origin
     // (2A07 = centre - 4 columns, 2A09 = feet - 47), indexed by the cel before the facing offset.
     // 0x22E1: on the rope the three swing cels move by DS:0x290F columns more, so that the raised fist is on the rope,
@@ -15967,7 +16201,7 @@ void Game::renderPlayer() {
     }
 
     // Owl Familiar — drawn ONLY after Rusty physically collects the Owl pickup!
-    if (player_.hasOwl) {
+    if (player_.hasOwl && !guest_.on) {
         // DS:28B7 (wings, +4 to the left) and DS:28CF / 28FF (diving: up, right, down, left)
         static const int kWing[4][2] = { {19, 0}, {20, 0}, {17, 0}, {18, 9} }, kDive[8][2] = { {26, 3}, {25, 0}, {25, 0}, {25, 0}, {27, 3}, {28, 0}, {28, 0}, {28, 0} };
         const int* cel = player_.owlState == 1 ? kDive[((player_.owlDir + 16) >> 5) & 7] : kWing[(player_.owlN >> 1) & 3];
@@ -16634,6 +16868,8 @@ bool Game::crateSolidAt(float wx, float wy, int skip) const {
         if ((int)i == skip || !c.alive || c.breakT >= 0) continue;
         if (wx >= c.x - 32.0f && wx < c.x + 32.0f && wy >= c.y - 31.0f && wy <= c.y + 0.5f) return true;
     }
+    for (const auto& s : guestSolids_)
+        if ((!s.thin || origPhysics_) && wx >= s.x - s.hw && wx < s.x + s.hw && wy >= s.y - s.h && wy <= s.y + 0.5f) return true;
     return false;
 }
 
@@ -16731,7 +16967,7 @@ void Game::renderWade() {
 
 void Game::springTick() {
     static const int kBonus[8] = { 0, 0, 1, 2, 4, 6, 9, 16 };   // ENEMYn 0x131C
-    springBoost_ = 0;
+    springBoost_ = guestSpring();
     const int pc = (int)std::floor(player_.x / 8.0f);
     for (auto& sp : springs_) {
         sp.prevCnt = sp.cnt;
@@ -17552,6 +17788,7 @@ void Game::renderBoss1() {
 // The map of the stage out of the places she has seen: off -> small in the corner -> large (the game waits) -> off.
 void Game::toggleEdition() {
     if (westOnlyNow()) return;
+    if (!artWest_) { showToast(noData()); return; }
     westernMode_ = !westernMode_;
     syncUltraHiRezAssets();
     if (state_ == GameState::TITLE) syncMusic();
@@ -17626,7 +17863,7 @@ void Game::drawStageMap(const SDL_Rect& in, int z, bool large) {
 
 void Game::renderMapView(int vw) {
     markSeen();
-    if (!mapView_) return;
+    if (!mapView_ || (currentStage_ > 20 && !bigMap())) return;      // nothing is noted of the maps of another game yet: no empty box
     const StageMap& m = assets_.bg1Map;
     const bool large = bigMap(), pl = lang_ == Lang::PL;
     const SDL_Color rim = westernMode_ ? SDL_Color{ 194, 150, 72, 255 } : SDL_Color{ 90, 140, 225, 255 }, back = westernMode_ ? SDL_Color{ 13, 8, 18, 255 } : SDL_Color{ 6, 10, 21, 255 };
@@ -17650,7 +17887,15 @@ void Game::renderMapView(int vw) {
     assets_.font.drawText(r_, (key.empty() ? std::string(pl ? "MAPA" : "MAP") : key) + (pl ? ": ZAMKNIJ" : ": CLOSE"), vw / 2, out.y + out.h - 21, { 186, 176, 206, 255 }, 1, true);
 }
 
+void Game::renderEndless(int x0, int y0) {
+    static const char* const kInf[6] = { ".###...###.", "##.##.##.##", "#....#....#", "#....#....#", "##.##.##.##", ".###...###." };
+    SDL_SetRenderDrawColor(r_, 245, 240, 228, 255);
+    for (int y = 0; y < 6; ++y) for (int x = 0; x < 11; ++x)
+        if (kInf[y][x] == '#') { const SDL_Rect px{ x0 + x, y0 + y, 1, 1 }; SDL_RenderFillRect(r_, &px); }
+}
+
 void Game::renderHud() {
+    if (guest_.on) { renderGuestHud(); return; }
     int vw = curViewW();
     SDL_Rect bar{ 0, 0, vw, HUD_H };
     if (westernMode_) {
@@ -17677,12 +17922,7 @@ void Game::renderHud() {
         if (difficulty_ == 2) {
             std::snprintf(buf, sizeof(buf), "%d", player_.lives);
             assets_.font.drawText(r_, buf, hx + 166, 4, {245, 240, 228, 255}, 1, false);
-        } else {
-            static const char* const kInf[6] = { ".###...###.", "##.##.##.##", "#....#....#", "#....#....#", "##.##.##.##", ".###...###." };
-            SDL_SetRenderDrawColor(r_, 245, 240, 228, 255);
-            for (int y = 0; y < 6; ++y) for (int x = 0; x < 11; ++x)
-                if (kInf[y][x] == '#') { const SDL_Rect px{ hx + 166 + x, 7 + y, 1, 1 }; SDL_RenderFillRect(r_, &px); }
-        }
+        } else renderEndless(hx + 166, 7);
     }
     {   // JO 0x59D2: the HUD shows 29EC / 16 + 1 (0 stays 0); full clock 0x1F3F -> 500
         const int ticks = std::max(0, (int)(stageTimer_ * 14.1f));
@@ -17767,14 +18007,14 @@ void Game::renderStageClear() {
     else {
     SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
     SDL_Rect box{ 40, 286, SCREEN_W - 80, 96 };
-    SDL_SetRenderDrawColor(r_, 12, 8, 24, 232);
+    look::pen(r_, 12, 8, 24, 232);
     SDL_RenderFillRect(r_, &box);
     SDL_SetRenderDrawColor(r_, 224, 178, 86, 255);
     SDL_RenderDrawRect(r_, &box);
     assets_.font.drawText(r_, clr, SCREEN_W / 2, 296, {255, 224, 102, 255}, 1, true);
     if (!assets_.clearBank.frames.empty())
         assets_.font.drawText(r_, Loc::STAGE_CLEAR_SUB.get(lang_), SCREEN_W / 2, 318, {235, 235, 248, 255}, 1, true);
-    if (audio_.isFallbackFm()) {
+    if (audio_.isFallbackFm() && !gamedir::maps()) {          // (another game may have no CD at all)
         assets_.font.drawText(r_, Loc::AUDIO_FALLBACK_NOTE.get(lang_), SCREEN_W / 2, 338, {255, 170, 120, 255}, 1, true);
     }
     assets_.font.drawText(r_, hintFor(Loc::PRESS_ENTER.get(lang_)), SCREEN_W / 2, 360, {180, 228, 255, 255}, 1, true);
@@ -17824,7 +18064,7 @@ void Game::renderOutroVs2() {
     }
     SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
     SDL_Rect dlg{ 18, 296, SCREEN_W - 36, 94 };
-    SDL_SetRenderDrawColor(r_, 12, 8, 24, 240);
+    look::pen(r_, 12, 8, 24, 240);
     SDL_RenderFillRect(r_, &dlg);
     SDL_SetRenderDrawColor(r_, 208, 166, 86, 255);
     SDL_RenderDrawRect(r_, &dlg);
@@ -17864,15 +18104,27 @@ void Game::renderGameOver() {
         }
         SDL_SetTextureColorMod(tx, 255, 255, 255);
     }
-    if (const int v = step(1.1f, 0.6f)) {
+    const int v = step(1.1f, 0.6f);
+    if (gamedir::maps()) {                          // TM 0x505, 0x386: the place she fell in, and the words over it
+        renderPlaying();
+        const SDL_Rect field{ 0, HUD_H, curViewW(), SCREEN_H - HUD_H };
+        fadePalette(r_, &field, westernMode_, std::clamp(t / 1.2f, 0.0f, 1.0f) * 0.55f);
+        if (v) renderWordPlate("OVER", curViewW(), HUD_H / 2 + 60, v);
+    } else if (v) {
         assets_.font.drawText(r_, Loc::GAME_OVER.get(lang_), mid, low ? 154 : 318, { (Uint8)(214 * v / 255), (Uint8)(34 * v / 255), (Uint8)(46 * v / 255), 255 }, 2, true);
     }
-    if (audio_.isFallbackFm())
+    if (audio_.isFallbackFm() && !gamedir::maps())
         assets_.font.drawText(r_, Loc::AUDIO_FALLBACK_NOTE.get(lang_), mid, 4, {255, 170, 120, 255}, 1, true);
     if (t < 1.7f) return;
+    if (gamedir::maps()) {                          // the rows stand on the ground of the place: a dark plate under them
+        const SDL_Rect under{ mid - 112, rowY - 9, 224, 47 }, rim{ mid - 113, rowY - 10, 226, 49 };
+        SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(r_, 104, 128, 192, 255); SDL_RenderDrawRect(r_, &rim);
+        SDL_SetRenderDrawColor(r_, 8, 10, 32, 232); SDL_RenderFillRect(r_, &under);
+    }
     const char* rows[2] = { Loc::GAME_OVER_CONTINUE.get(lang_), Loc::GAME_OVER_TITLE.get(lang_) };
     for (int i = 0; i < 2; ++i) {
-        const SDL_Color col = i == overSel_ ? SDL_Color{ 255, 232, 142, 255 } : SDL_Color{ 128, 122, 150, 255 };
+        const SDL_Color col = i == overSel_ ? look::ink(255, 232, 142) : SDL_Color{ 128, 122, 150, 255 };
         assets_.font.drawText(r_, rows[i], mid, rowY + i * 19, col, 1, true);
         if (i == overSel_) assets_.font.drawText(r_, "►", mid - 78 + ((int)(globalTime_ * 2.5f) & 1), rowY + i * 19, col, 1, false);
     }
@@ -17923,6 +18175,7 @@ bool Game::menuHandleKey(SDL_Keycode key, bool isConfirm) {
         audio_.playSfx(SfxId::MENU_MOVE);
         return true;
     }
+    if ((key == SDLK_LEFT || key == SDLK_RIGHT || isConfirm) && pg.items[pg.cursor].off) return true;
     if (key == SDLK_LEFT || key == SDLK_RIGHT) {
         auto ch = pg.items[pg.cursor].change;
         if (ch) { ch(key == SDLK_RIGHT ? 1 : -1); saveSettings(); audio_.playSfx(SfxId::MENU_MOVE); }
@@ -17963,17 +18216,17 @@ void Game::renderMenu(int centreX, int y0, int width, bool anchorBottom, bool ce
     const int x0 = centreX - width / 2, x1 = centreX + width / 2;
     SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
     SDL_Rect box{ x0, topY, width, h };
-    SDL_SetRenderDrawColor(r_, 10, 8, 22, 255);
+    look::pen(r_, 10, 8, 22, 255);
     SDL_RenderFillRect(r_, &box);
-    SDL_SetRenderDrawColor(r_, 196, 152, 74, 255);
+    look::pen(r_, 196, 152, 74, 255);
     SDL_RenderDrawRect(r_, &box);
     SDL_Rect inner{ x0 + 3, topY + 3, width - 6, h - 6 };
-    SDL_SetRenderDrawColor(r_, 92, 66, 34, 255);
+    look::pen(r_, 92, 66, 34, 255);
     SDL_RenderDrawRect(r_, &inner);
 
     if (!title.empty()) {
-        assets_.font.drawText(r_, title, centreX, topY + 10, SDL_Color{ 255, 216, 128, 255 }, 1, true);
-        SDL_SetRenderDrawColor(r_, 92, 66, 34, 255);
+        assets_.font.drawText(r_, title, centreX, topY + 10, look::ink(255, 216, 128), 1, true);
+        look::pen(r_, 92, 66, 34, 255);
         SDL_RenderDrawLine(r_, x0 + 16, topY + 28, x1 - 16, topY + 28);
     }
     int y = topY + head + 2;
@@ -17985,21 +18238,21 @@ void Game::renderMenu(int centreX, int y0, int width, bool anchorBottom, bool ce
         const bool sel = (i == pg.cursor);
         if (sel) {
             SDL_Rect hl{ x0 + 10, y - 3, width - 20, rowH - 1 };
-            SDL_SetRenderDrawColor(r_, 60, 40, 24, 255);
+            look::pen(r_, 60, 40, 24, 255);
             SDL_RenderFillRect(r_, &hl);
         }
         if (pg.drawRow) { pg.drawRow(i, x0 + 10, y - 3, width - 20, sel); y += rowH; continue; }
-        SDL_Color col = sel ? SDL_Color{ 255, 224, 98, 255 } : SDL_Color{ 214, 214, 230, 255 };
+        const SDL_Color col = it.off ? SDL_Color{ 104, 100, 116, 255 } : sel ? look::ink(255, 224, 98) : SDL_Color{ 214, 214, 230, 255 };
         if (sel) assets_.font.drawText(r_, "►", x0 + 16, y, col, 1, false);
         assets_.font.drawText(r_, it.label ? it.label() : "", x0 + 30, y, col, 1, false);
         if (it.value) {
             std::string v = it.value();
-            if (sel && it.change) v = "◄ " + v + " ►";
+            if (sel && it.change && !it.off) v = "◄ " + v + " ►";
             if (it.bar) {
                 const int bw = 100, bx = x1 - 96 - bw, by = y + 4, on = (int)std::lround(std::clamp(it.bar(), 0.0f, 1.0f) * bw);
                 const SDL_Rect all{ bx, by, bw, 5 }, lit{ bx, by, on, 5 }, knob{ bx + on - 2, by - 2, 4, 9 };
-                SDL_SetRenderDrawColor(r_, 58, 48, 58, 255); SDL_RenderFillRect(r_, &all);
-                if (sel) SDL_SetRenderDrawColor(r_, 206, 148, 58, 255); else SDL_SetRenderDrawColor(r_, 128, 104, 82, 255);
+                look::pen(r_, 58, 48, 58, 255); SDL_RenderFillRect(r_, &all);
+                if (sel) look::pen(r_, 206, 148, 58, 255); else look::pen(r_, 128, 104, 82, 255);
                 SDL_RenderFillRect(r_, &lit);
                 SDL_SetRenderDrawColor(r_, col.r, col.g, col.b, 255); SDL_RenderFillRect(r_, &knob);
             }
@@ -18008,16 +18261,16 @@ void Game::renderMenu(int centreX, int y0, int width, bool anchorBottom, bool ce
         y += rowH;
     }
     if (!showBar) return;
-    SDL_SetRenderDrawColor(r_, 92, 66, 34, 255);
+    look::pen(r_, 92, 66, 34, 255);
     SDL_RenderDrawLine(r_, x0 + 16, y + 4, x1 - 16, y + 4);
     const MenuItem& cur = pg.items[std::clamp(pg.cursor, 0, n - 1)];
-    std::string help = cur.help ? cur.help() : "";
-    if (!help.empty()) assets_.font.drawText(r_, help, centreX, y + 11, SDL_Color{ 150, 172, 214, 255 }, 1, true);
+    std::string help = cur.off ? noData() : cur.help ? cur.help() : "";
+    if (!help.empty()) assets_.font.drawText(r_, help, centreX, y + 11, look::ink(150, 172, 214), 1, true);
     if (anyHelp) y += 18;
     bool anyAction = false;
     for (const auto& it : pg.items) anyAction |= (it.activate || it.change);
     const std::string bar = buttonBar(menu_.size() > 1 || (bool)pg.onBack, anyAction);
-    assets_.font.drawText(r_, bar, centreX, y + 10, SDL_Color{ 176, 150, 110, 255 }, 1, true);
+    assets_.font.drawText(r_, bar, centreX, y + 10, look::ink(176, 150, 110), 1, true);
 }
 
 // Button legend follows the last device used: pad (A / B as SDL names them) or keyboard.
@@ -18044,10 +18297,10 @@ void Game::drawSaveCard(int slot, int x, int y, int w, bool sel) {
     const bool pl = (lang_ == Lang::PL);
     const SaveSlot& sv = saves_[game_][std::clamp(slot, 0, kSaves - 1)];
     SDL_Rect card{ x + 4, y + 2, w - 8, 38 };
-    SDL_SetRenderDrawColor(r_, sel ? 196 : 92, sel ? 152 : 66, sel ? 74 : 34, 255);
+    if (sel) look::pen(r_, 196, 152, 74, 255); else look::pen(r_, 92, 66, 34, 255);
     SDL_RenderDrawRect(r_, &card);
-    const SDL_Color hi = sel ? SDL_Color{ 255, 224, 98, 255 } : SDL_Color{ 214, 214, 230, 255 };
-    const SDL_Color lo = sel ? SDL_Color{ 236, 210, 150, 255 } : SDL_Color{ 150, 150, 176, 255 };
+    const SDL_Color hi = sel ? look::ink(255, 224, 98) : SDL_Color{ 214, 214, 230, 255 };
+    const SDL_Color lo = sel ? look::ink(236, 210, 150) : SDL_Color{ 150, 150, 176, 255 };
     const bool tight = twoScreens();
     std::string name = slot == 0 ? (tight ? "AUTO" : pl ? "AUTOZAPIS" : "AUTOSAVE") : (pl ? "ZAPIS " : "SAVE ") + std::to_string(slot);
     assets_.font.drawText(r_, name, x + (tight ? 8 : 14), y + 7, hi, 1, false);
@@ -18073,10 +18326,10 @@ void Game::drawSaveCard(int slot, int x, int y, int w, bool sel) {
 void Game::drawGameCard(int game, int x, int y, int w, bool sel) {
     const bool pl = (lang_ == Lang::PL);
     SDL_Rect card{ x + 4, y + 2, w - 8, 38 };
-    SDL_SetRenderDrawColor(r_, sel ? 196 : 92, sel ? 152 : 66, sel ? 74 : 34, 255);
+    if (sel) look::pen(r_, 196, 152, 74, 255); else look::pen(r_, 92, 66, 34, 255);
     SDL_RenderDrawRect(r_, &card);
-    const SDL_Color hi = sel ? SDL_Color{ 255, 224, 98, 255 } : SDL_Color{ 214, 214, 230, 255 };
-    const SDL_Color lo = sel ? SDL_Color{ 236, 210, 150, 255 } : SDL_Color{ 150, 150, 176, 255 };
+    const SDL_Color hi = sel ? look::ink(255, 224, 98) : SDL_Color{ 214, 214, 230, 255 };
+    const SDL_Color lo = sel ? look::ink(236, 210, 150) : SDL_Color{ 150, 150, 176, 255 };
     const bool tight = twoScreens();
     const int infoX = x + (tight ? 76 : 120);
     assets_.font.drawText(r_, "SLOT " + std::to_string(game + 1), x + (tight ? 8 : 14), y + 7, hi, 1, false);
@@ -18156,7 +18409,7 @@ MenuPage Game::buildSlotPage(bool save) {
         it.label = [this, slot] {              // one line, for the low menu of the camp; the cards say more
             const SaveSlot& sv = saves_[game_][slot];
             const bool pl = lang_ == Lang::PL;
-            return std::to_string(slot) + ".  " + (sv.used ? (pl ? "ETAP " : "STAGE ") + EntityRegistry::mapLabel(sv.stage) + "   " + saveDate(sv.when) : std::string(pl ? "- PUSTY -" : "- EMPTY -"));
+            return std::to_string(slot) + ".  " + (sv.used ? (gamedir::maps() ? (pl ? "STREFA " : "AREA ") : pl ? "ETAP " : "STAGE ") + EntityRegistry::mapLabel(sv.stage) + "   " + saveDate(sv.when) : std::string(pl ? "- PUSTY -" : "- EMPTY -"));
         };
         it.activate = [this, slot, save] {
             if (save) {
@@ -18279,20 +18532,24 @@ MenuPage Game::buildDebugMenu() {
     MenuPage pg;
     pg.title = [] { return std::string("DEBUG"); };
     MenuItem ss;
-    ss.label = [this] { return std::string(lang_ == Lang::PL ? "WYBÓR ETAPU" : "STAGE SELECT"); };
+    ss.label = [this] { return std::string(gamedir::maps() ? (lang_ == Lang::PL ? "WYBÓR STREFY" : "AREA SELECT") : lang_ == Lang::PL ? "WYBÓR ETAPU" : "STAGE SELECT"); };
     ss.value = [this] { return EntityRegistry::mapLabel(selectedStage_); };
-    ss.change = [this](int d) { selectedStage_ = ((selectedStage_ - 1 + d + 20) % 20) + 1; };
+    ss.change = [this](int d) {
+        const int base = gamedir::maps() ? 100 : 0, all = base ? gamedir::maps() : 20;
+        selectedStage_ = base + ((std::max(1, selectedStage_ - base) - 1 + d + all) % all) + 1;
+    };
     ss.activate = [this] {
         static const int kChronoMap[21] = { 1, 1, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 };
         menu_.clear();
-        carryFromRound_ = false; loadStage(kChronoMap[std::clamp(selectedStage_, 1, 20)], false);
+        carryFromRound_ = false; loadStage(selectedStage_ > 100 ? selectedStage_ : kChronoMap[std::clamp(selectedStage_, 1, 20)], false);
         state_ = GameState::PLAYING; syncMusic();
     };
     ss.help = [this] {
         static const int kChronoMap[21] = { 1, 1, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 };
-        return std::string(EntityRegistry::mapTitle(kChronoMap[std::clamp(selectedStage_, 1, 20)], lang_ == Lang::PL));
+        return std::string(EntityRegistry::mapTitle(selectedStage_ > 100 ? selectedStage_ : kChronoMap[std::clamp(selectedStage_, 1, 20)], lang_ == Lang::PL));
     };
     pg.items.push_back(ss);
+    if (gamedir::maps()) { addGuestDebug(pg); return pg; }          // another game: its own scenes, its own heroines
     MenuItem sc;
     sc.label = [this] { return std::string(lang_ == Lang::PL ? "SCENA" : "SCENE"); };
     sc.value = [this] {
@@ -18410,6 +18667,14 @@ MenuPage Game::buildGameplayOptions(bool withStart) {
     ar.change = [this](int) { autoRun_ = !autoRun_; writeVideoCfg(); };
     ar.help = [this] { return std::string(lang_ == Lang::PL ? "RUSTY BIEGNIE SAMA, PRZYCISK BIEGU TO CHÓD" : "RUSTY RUNS BY DEFAULT, THE RUN BUTTON WALKS"); };
     pg.items.push_back(ar);
+
+    MenuItem st;   // the hidden places of 1993: the port's torches, or the statues they were; each with its own rules
+    st.label = [this] { return std::string(lang_ == Lang::PL ? "KRYJÓWKI PRZEDMIOTÓW" : "ITEM HOLDERS"); };
+    st.value = [this] { return std::string(lang_ == Lang::PL ? (statues_ ? "POSĄGI" : "POCHODNIE") : (statues_ ? "STATUES" : "TORCHES")); };
+    st.change = [this](int) { statues_ = !statues_; writeVideoCfg(); };
+    st.help = [this] { return std::string(lang_ == Lang::PL ? (statues_ ? "JAK W 1993: UKRYTE, WYRASTAJĄ PRZY RUSTY" : "WIDOCZNE OD RAZU, JAK W GRACH KONSOLOWYCH")
+                                                            : (statues_ ? "AS IN 1993: HIDDEN UNTIL RUSTY COMES NEAR" : "IN PLAIN SIGHT FROM THE START")); };
+    pg.items.push_back(st);
 
     MenuItem sk;   // nor this one: off by default, the original's key order stands
     sk.label = [this] { return std::string(lang_ == Lang::PL ? "ZAPASOWE KLUCZE" : "SPARE KEYS"); };
@@ -18535,11 +18800,12 @@ void Game::addVideoItems(MenuPage& pg) {
     pr.value = [this] {
         static const char* kPL[3] = { "PC-98 KLASYCZNY", "ZACHÓD '94", "NOWOCZESNY" };
         static const char* kEN[3] = { "PC-98 CLASSIC", "WEST '94", "MODERN" };
-        const int p = videoPreset();
+        const int p = artWest_ ? videoPreset() : 0;        // one look only: that of the PC-98
         return std::string(p < 0 ? (lang_ == Lang::PL ? "WŁASNY" : "CUSTOM") : (lang_ == Lang::PL ? kPL[p] : kEN[p]));
     };
     pr.change = [this](int d) { const int p = videoPreset(); applyVideoPreset(p < 0 ? (d > 0 ? 0 : 2) : (p + d + 3) % 3); };
     pr.help = [this] { return std::string(lang_ == Lang::PL ? "USTAWIA OPCJE PONIŻEJ" : "SETS THE OPTIONS BELOW"); };
+    pr.off = !artWest_;
     if (!twoScreens()) pg.items.push_back(pr);          // two screens: one shape, one kind of dots
     (void)pl;
 
@@ -18548,6 +18814,7 @@ void Game::addVideoItems(MenuPage& pg) {
     ed.value = [this] { return std::string(westernMode_ ? (lang_ == Lang::PL ? "ZACHÓD '94" : "WEST '94") : "PC-98"); };
     ed.change = [this](int) { westernMode_ = !westernMode_; syncUltraHiRezAssets(); if (state_ == GameState::TITLE) syncMusic(); };
     ed.help = [this] { return std::string(lang_ == Lang::PL ? "GRAFIKA ZACHODNIA ALBO ORYGINALNA PC-98" : "WESTERN ART OR THE ORIGINAL PC-98 ART"); };
+    ed.off = !artWest_;
     pg.items.push_back(ed);
 
     MenuItem ar;
@@ -18579,6 +18846,7 @@ void Game::addVideoItems(MenuPage& pg) {
         if (!westernMode_) return std::string(pol ? "EASTERN MA TYLKO LINIE PC-98" : "EASTERN HAS ONLY THE LINES OF THE PC-98");
         return std::string(pol ? "400 LINII ALBO 200, JAK W 1993" : "400 LINES, OR 200 AS IN 1993");
     };
+    dm.off = !artFine_;
     if (!twoScreens()) pg.items.push_back(dm);
 
     MenuItem tn;
@@ -18590,6 +18858,7 @@ void Game::addVideoItems(MenuPage& pg) {
         if (!westernMode_) return std::string(pol ? "TYLKO WEST" : "WEST ONLY");
         return std::string(pol ? "KROPKI JAK NA PC-98 ALBO GŁADKIE BARWY KONSOLI" : "DOTS AS ON THE PC-98, OR SMOOTH CONSOLE COLOURS");
     };
+    tn.off = !artWest_;
     if (!platform::traits().oneEdition) pg.items.push_back(tn);   // where the pictures lie ready for the card there is nothing to paint
 
     MenuItem crt;
@@ -18629,6 +18898,7 @@ void Game::addAudioItems(MenuPage& pg) {
     };
     pr.change = [this](int d) { const int p = audioPreset(); applyAudioPreset(p < 0 ? (d > 0 ? 0 : 2) : (p + d + 3) % 3); };
     pr.help = [this] { return std::string(lang_ == Lang::PL ? "USTAWIA MUZYKĘ I EFEKTY PONIŻEJ" : "SETS MUSIC AND EFFECTS BELOW"); };
+    pr.off = !audio_.musicThere(1) && !audio_.musicThere(2);
     pg.items.push_back(pr);
     MenuItem mu;
     mu.label = [this] { return std::string(lang_ == Lang::PL ? "MUZYKA" : "MUSIC"); };
@@ -18640,6 +18910,7 @@ void Game::addAudioItems(MenuPage& pg) {
         syncMusic();
     };
     mu.help = [this] { return std::string(lang_ == Lang::PL ? "YM2608 (PC-98), CD ALBO ULTIMACHIP R" : "YM2608 (PC-98), CD OR ULTIMACHIP R"); };
+    mu.off = !audio_.musicThere(1) && !audio_.musicThere(2);
     pg.items.push_back(mu);
     MenuItem sx;
     sx.label = [this] { return std::string(lang_ == Lang::PL ? "EFEKTY DŹWIĘKOWE" : "SOUND EFFECTS"); };
@@ -18811,6 +19082,23 @@ void Game::openMenuPathForTest(const char* path) {
     }
 }
 
+// The games in assets/games; the one in hand is marked and only closes the page.
+MenuPage Game::buildGamesPage() {
+    MenuPage pg;
+    pg.title = [this] { return std::string(lang_ == Lang::PL ? "ZMIEŃ GRĘ" : "CHANGE GAME"); };
+    for (const gamedir::Info& g : gamedir::all()) {
+        const bool here = g.id == gamedir::now.id;
+        if (here) pg.cursor = (int)pg.items.size();
+        MenuItem it;
+        it.label = [t = g.title] { return t; };
+        it.value = [this, here] { return std::string(!here ? "" : lang_ == Lang::PL ? "TERAZ" : "NOW"); };
+        it.activate = [this, here, id = g.id] { if (here) menu_.pop_back(); else changeGame(id); };
+        it.help = [this] { return std::string(lang_ == Lang::PL ? "Każda gra ma własne zapisy i ustawienia." : "Every game keeps its own saves and settings."); };
+        pg.items.push_back(it);
+    }
+    return pg;
+}
+
 MenuPage Game::buildTitleMenu() {
     MenuPage pg;
     pg.title = [] { return std::string(); };
@@ -18832,12 +19120,19 @@ MenuPage Game::buildTitleMenu() {
     MenuItem jr;
     jr.label = [this] { return std::string(lang_ == Lang::PL ? "DZIENNIK RUSTY" : "RUSTY'S JOURNAL"); };
     jr.activate = [this] { int e = 0; for (int i = 1; i < 12; ++i) if (journalHas(i)) e = i; openJournal(e, false, GameState::TITLE); };
-    pg.items.push_back(jr);
+    if (!guest_.on && gamedir::now.id.empty()) pg.items.push_back(jr);
 
     MenuItem snd;
     snd.label = [this] { return std::string(lang_ == Lang::PL ? "TEST DŹWIĘKU" : "SOUND TEST"); };
     snd.activate = [this] { soundTestReturn_ = GameState::TITLE; menu_.clear(); state_ = GameState::SOUND_TEST; };
     pg.items.push_back(snd);
+
+    if (platform::traits().startAgain && gamedir::all().size() > 1) {
+        MenuItem cg;
+        cg.label = [this] { return std::string(lang_ == Lang::PL ? "ZMIEŃ GRĘ" : "CHANGE GAME"); };
+        cg.activate = [this] { menuPush(buildGamesPage()); };
+        pg.items.push_back(cg);
+    }
 
     MenuItem q;
     q.gapBefore = true;
@@ -18875,7 +19170,7 @@ MenuPage Game::buildPauseMenu() {
     MenuItem jr;
     jr.label = [this] { return std::string(lang_ == Lang::PL ? "DZIENNIK RUSTY" : "RUSTY'S JOURNAL"); };
     jr.activate = [this] { int e = 0; for (int i = 1; i < 12; ++i) if (journalHas(i)) e = i; openJournal(e, false, GameState::PAUSED); };
-    pg.items.push_back(jr);
+    if (!guest_.on && gamedir::now.id.empty()) pg.items.push_back(jr);
 
     MenuItem op;
     op.label = [this] { return std::string(lang_ == Lang::PL ? "OPCJE" : "OPTIONS"); };
@@ -18883,7 +19178,7 @@ MenuPage Game::buildPauseMenu() {
     pg.items.push_back(op);
 
     MenuItem rs;
-    rs.label = [this] { return std::string(lang_ == Lang::PL ? "ZACZNIJ ETAP OD NOWA" : "RESTART STAGE"); };
+    rs.label = [this] { return std::string(gamedir::maps() ? (lang_ == Lang::PL ? "ZACZNIJ STREFĘ OD NOWA" : "RESTART AREA") : lang_ == Lang::PL ? "ZACZNIJ ETAP OD NOWA" : "RESTART STAGE"); };
     rs.activate = [this] { menu_.clear(); restartStage(); };
     rs.help = [this] { return std::string(lang_ == Lang::PL ? "CAŁA MAPA OD WEJŚCIA, PUNKT KONTROLNY PRZEPADA" : "THE WHOLE MAP FROM ITS GATE, THE CHECKPOINT IS LOST"); };
     pg.items.push_back(rs);
@@ -18898,7 +19193,11 @@ MenuPage Game::buildPauseMenu() {
 
 MenuPage Game::buildBootMenu() {
     MenuPage pg;
-    pg.title = [] { return std::string("RUSTY"); };
+    pg.title = [] {
+        std::string t = gamedir::now.id.empty() ? "RUSTY" : gamedir::now.title;
+        for (char& c : t) if (c >= 'a' && c <= 'z') c -= 32;
+        return t;
+    };
     MenuItem l;
     l.label = [this] { return std::string(lang_ == Lang::PL ? "JĘZYK" : "LANGUAGE"); };
     l.value = [this] { return std::string(Loc::VAL_LANG.get(lang_)); };
@@ -19749,7 +20048,8 @@ void Game::updateLastBoss(float dt) {
         b.lbShots.erase(std::remove_if(b.lbShots.begin(), b.lbShots.end(), [](const Boss1::B3Obj& s) { return !s.alive; }), b.lbShots.end());
     }
     if (guard >= 4) b.lbAcc = 0.0f;
-    static const bool kLbTrace = std::getenv("RUSTY_LB_TRACE") != nullptr;
+    static const bool kLbTrace = std::getenv("RUSTY_LB_TRACE") != nullptr, kStruck = std::getenv("RUSTY_LB_STRUCK") != nullptr;
+    if (kStruck && guard > 0 && b.lbT % 16 == 0) b.inv = 5.0f / 14.1f;        // test: struck again and again
     if (kLbTrace && guard > 0 && (b.lbT % 8) == 0) {
         std::printf("[lb] t=%d mode=%d hp=%d core=%.0f,%.0f cam=%.0f,%.0f", b.lbT, b.lbMode, b.hp, b.x, b.y, camX_, camY_);
         for (const Boss1::LbClaw& c : b.lbClaw) std::printf(" claw%X st%d/%d %.0f,%.0f%s", c.tid, c.st, c.sub, c.x, c.y, c.ride ? " R" : "");
@@ -20192,7 +20492,7 @@ void Game::renderGiantRocks() {
         const int sub = ((int)(k.va * 7.0f) & 0x7FFFFFFF) % 8;
         const SDL_Rect src{ (k.tile % 16) * TILE_W + (sub % 4) * 8, (k.tile / 16) * TILE_H + (sub / 4) * 8, 8, 8 };
         const float z = 7.0f * k.z;
-        const SDL_FRect to{ k.x - viewX_ - z * 0.5f, HUD_H + k.y - viewY_ - z * 0.25f, z, uhr::on ? z * 0.5f : z };
+        const SDL_FRect to{ k.x - viewX_ - z * 0.5f, HUD_H + k.y - viewY_ - z * 0.25f, z, z * 0.5f };
         SDL_RenderCopyExF(r_, ts, &src, &to, k.a, nullptr, SDL_FLIP_NONE);
     }
 }
@@ -20365,7 +20665,7 @@ void Game::renderGiantBack() {
             const float a = k * 2.39996f + s.t * (k & 1 ? 0.35f : -0.28f), w = 0.05f + 0.035f * std::sin(s.t * 5.0f + k * 1.9f), l = 760.0f;
             for (int q = 0; q < 3; ++q) {
                 pen.colour(ray[q]); const float v = w * (1.0f - 0.36f * q);
-                GiantShow::fill(pen, { c.x, c.y }, { c.x + std::cos(a - v) * l, c.y + std::sin(a - v) * l }, { c.x + std::cos(a + v) * l, c.y + std::sin(a + v) * l }, coarse() ? 2 : 1);
+                GiantShow::fill(pen, { c.x, c.y }, { c.x + std::cos(a - v) * l, c.y + std::sin(a - v) * l }, { c.x + std::cos(a + v) * l, c.y + std::sin(a + v) * l });
             }
         }
     }
@@ -20374,7 +20674,7 @@ void Game::renderGiantBack() {
 // His eight eyes, a layer of their own over the body: ribs, crown, the heads at his sides, and his own pair.
 // They look at Rusty, blink, glow before he strikes and go out one pair after the other when he dies.
 void Game::renderGiantEyes() {
-    if (!westernMode_ || !assets_.uhrCells) return;
+    if (!westernMode_) return;
     GiantShow& s = show_;
     const GiantShow::Pen pen(r_, uhr::on);
     struct Eye { float x, y, rx, ry, iris; };
@@ -20382,7 +20682,14 @@ void Game::renderGiantEyes() {
     static const uint8_t ramp[6][3] = { { 66, 8, 24 }, { 132, 16, 41 }, { 189, 41, 41 }, { 239, 107, 41 }, { 255, 198, 90 }, { 255, 255, 222 } };
     static const uint8_t black[3] = { 8, 8, 24 }, lid[2][3] = { { 41, 41, 107 }, { 66, 74, 148 } };
     const float z = s.depth;
-    auto dot = [&](float x, float y) { SDL_RenderDrawPoint(r_, (int)x, uhr::on ? (int)y : (int)(y * 0.5f)); };
+    // dots of one colour side by side go to the card as one bar; on 200 lines every second row is all there is
+    const uint8_t* ink = nullptr; SDL_Rect bar{ 0, 0, 0, 1 };
+    auto lay = [&] { if (ink) { pen.colour(ink); SDL_RenderFillRect(r_, &bar); } ink = nullptr; };
+    auto dot = [&](const uint8_t* col, float x, float y) {
+        const int px = (int)x, py = uhr::on ? (int)y : (int)(y * 0.5f);
+        if (ink == col && bar.y == py && bar.x + bar.w == px) { ++bar.w; return; }
+        lay(); ink = col; bar = SDL_Rect{ px, py, 1, 1 };
+    };
     for (int e = 0; e < 4; ++e)
         for (int k = 0; k < 2; ++k) {
             const Eye& q = kEye[e]; const float bx = k ? 640.0f - q.x : q.x;
@@ -20390,7 +20697,8 @@ void Game::renderGiantEyes() {
             const float rx = q.rx * z, ry = q.ry * z, out = k ? 1.0f : -1.0f, look = s.lookX * (rx - q.iris * z * 0.7f);
             const float shut = s.eyeOut(e) ? 1.0f : s.blink >= 0.0f && !s.beam ? 1.0f - std::fabs(s.blink * 2.0f - 1.0f) : 0.0f;
             const int hot = (int)std::lround(s.heat * 2.0f);
-            for (int y = (int)std::floor(-ry); y <= (int)std::ceil(ry); ++y)
+            for (int y = (int)std::floor(-ry); y <= (int)std::ceil(ry); ++y) {
+                if (!uhr::on && ((int)(std::round(c.y) + y) & 1)) continue;
                 for (int x = (int)std::floor(-rx); x <= (int)std::ceil(rx); ++x) {
                     const float u = (x + 0.0f) / rx, v = (y - (e == 3 ? -out * x * 0.22f : 0.0f)) / ry;       // his own slant down to the nose
                     if (e == 3 ? std::fabs(u) + std::fabs(v) > 1.12f || std::fabs(v) > 0.8f : u * u + v * v > 1.0f) continue;
@@ -20405,8 +20713,10 @@ void Game::renderGiantEyes() {
                             if (ix * out < -0.1f && ix * out > -0.6f && iy < -0.25f && iy > -0.75f) col = ramp[5];     // the glint
                         } else if (s.heat > 0.3f) col = ramp[0];
                     }
-                    pen.colour(col); dot(std::round(c.x) + x, std::round(c.y) + y);
+                    dot(col, std::round(c.x) + x, std::round(c.y) + y);
                 }
+                lay();
+            }
             if (s.eyeOut(e) || shut > 0.6f) continue;
             // light out of them: hard rays of single dots, longer the hotter they are
             const float len = (e == 3 ? 46.0f : 20.0f) * std::max(0.0f, s.heat - 0.4f) / 0.6f * (0.85f + 0.15f * std::sin(s.t * 31.0f + e * 2 + k));
@@ -20505,18 +20815,19 @@ void Game::renderGiantDeath() {
     if (!ecl_.freed.empty()) ecl_.drawFreed(GiantShow::Pen(r_, uhr::on), bossLockMinX_ + 320.0f - viewX_, (float)(HUD_H - viewY_) * 2.0f + 300.0f, coarse());
     if (assets_.giant[2])
         for (const GiantShow::Ball& q : s.balls) GiantArms::cel(r_, assets_.giant[2], { q.part * 96, 528, 96, 96 }, q.x, q.y, 1.0f, q.a);
-    if (assets_.uhrCells)
-        for (const GiantShow::Chunk& c : s.chunks) {
-            const uint8_t tid = kLastBossFace[c.ty * 20 + c.col];
-            const size_t ci = lastBossFaceCell(c.ty, c.col);
-            const int uc = assets_.uhrCellAt(ci, tid, ci < assets_.bg1SkyMask.size() ? assets_.bg1SkyMask[ci] : 0, tileAnimTick_);
-            if (uc < 0) continue;
-            const int w = coarse() ? 32 : 16;
-            const SDL_Rect us{ (uc % 64) * TILE_W + c.half * 16, (uc / 64) * TILE_H * 2, w, 32 };
-            const float zw = w * c.z, zh = 32.0f * c.z;
-            const SDL_FRect d{ c.x - zw * 0.5f, (c.y - zh * 0.5f) * 0.5f, zw, zh * 0.5f };
-            SDL_RenderCopyExF(r_, assets_.uhrCells, &us, &d, c.a, nullptr, SDL_FLIP_NONE);
-        }
+    for (const GiantShow::Chunk& c : s.chunks) {
+        const uint8_t tid = kLastBossFace[c.ty * 20 + c.col];
+        const size_t ci = lastBossFaceCell(c.ty, c.col);
+        const int uc = assets_.uhrCellAt(ci, tid, ci < assets_.bg1SkyMask.size() ? assets_.bg1SkyMask[ci] : 0, tileAnimTick_);
+        const int w = coarse() ? 32 : 16;
+        SDL_Rect us{ (uc % 64) * TILE_W, (uc / 64) * TILE_H * 2, w, 32 };
+        SDL_Texture* const sheet = uc >= 0 ? assets_.uhrCells : lowCell(tid, ci < assets_.bg1SkyMask.size() ? assets_.bg1SkyMask[ci] : 0, us);
+        if (!sheet) continue;
+        us.x += c.half * 16; us.w = w;
+        const float zw = w * c.z, zh = 32.0f * c.z;
+        const SDL_FRect d{ c.x - zw * 0.5f, (c.y - zh * 0.5f) * 0.5f, zw, zh * 0.5f };
+        SDL_RenderCopyExF(r_, sheet, &us, &d, c.a, nullptr, SDL_FLIP_NONE);
+    }
     const GiantShow::Pen pen(r_, uhr::on);
     if (!s.gone) {                                          // the cracks, bright inside
         for (int pass = 0; pass < 3; ++pass)
@@ -21032,7 +21343,7 @@ void Game::bossBlowUpToOrb() {
 // Port extra (user request): every boss gets a death cry of its own (synthesised by tools/gen_boss_death_cries.py),
 // played over the original GAMES.PPS #4 blow-up. The purist PC-98 look keeps only the original sound.
 // The clear music: clear.m, but round 10 (maps 18..20) has none - STORY10 0x632 loads allclear.m instead.
-TrackId Game::clearTrack() const { return currentStage_ >= 18 ? TrackId::ALL_CLEAR : TrackId::STAGE_CLEAR; }
+TrackId Game::clearTrack() const { return currentStage_ >= 18 && currentStage_ <= 20 ? TrackId::ALL_CLEAR : TrackId::STAGE_CLEAR; }
 
 void Game::bossDeathCry(int bossId) {
     if (!rainFxModern() || bossId < 1 || bossId > 12) return;
@@ -21107,7 +21418,7 @@ void Game::bossSpr(const SpriteBank& bk, int f, float x, float y, uint8_t mr, ui
         if (k > 0) mr = mg = mb = 255;
     }
     struct Turn { ~Turn() { SpriteBank::negative = false; } } turn;
-    if (!boss_.defeated && hitNegative(k) && bk.negWest) { SpriteBank::negative = true; hit = nullptr; mr = mg = mb = 255; }
+    if (!boss_.defeated && hitNegative(k) && bk.canTurn(westernMode_)) { SpriteBank::negative = true; hit = nullptr; mr = mg = mb = 255; }
     if (!useConsoleFx()) {
         if (hit) bk.drawSilhouette(r_, westernMode_, f, (int)std::lround(x) - viewX_ - sr.ax, HUD_H + (int)std::lround(y) - viewY_ - sr.h + 1, hit[0], hit[1], hit[2], flip);
         else bk.draw(r_, westernMode_, f, (int)std::lround(x) - viewX_ - sr.ax, HUD_H + (int)std::lround(y) - viewY_ - sr.h + 1, flip, mr, mg, mb, al);
@@ -21541,6 +21852,7 @@ void Game::enemyBreakFx(const Enemy& e, int deadTid, bool shot) {   // shot: a b
 // A torch is knocked off the wall: the holder tumbles down whole and bounces, its flame goes up and out. A brazier breaks up.
 // UltimaChip R (the user's picks): a torch is knocked off the wall, a brazier smashed, and the flame hisses out
 void Game::candleBreakSfx(const Candle& c) {
+    if (statues_) { audio_.playSfx(newSfx() ? SfxId::BREAK_SMASH : SfxId::SSG_1C); return; }
     if (!newSfx()) { audio_.playSfx(SfxId::BREAK); return; }
     const bool brazier = ((&c - candles_.data()) & 1) == 1;
     audio_.playSfx(brazier ? SfxId::BREAK_THING : SfxId::KNOCK_OFF);
@@ -21630,8 +21942,62 @@ void Game::updateSteps() {
     audio_.playQuiet((SfxId)((int)kind + stepLast_), kGain[(int)groundUnder()] * (player_.running ? 1.15f : 0.90f) * (0.85f + 0.03f * softRand(10)), 0.94f + 0.012f * softRand(11));
 }
 
+// Option: the hidden places of 1993 (type 0x19, ENEMYn 0x114B) instead of the torches. Nothing is to be seen until Rusty is near,
+// or crouches there, or lashes there; then a statue comes out of the ground and can be broken. Once up it stays, and one of the
+// first list goes back when it is left behind (the original takes it off its table and sets it again).
+void Game::updateStatues(float dt) {
+    if (!statues_) return;
+    const bool lash = origPhysics_ ? player_.oWhipHist[0] == 1 : player_.whipTimer > 0.0f && player_.whipDuration - player_.whipTimer < kW1Tick;   // API 0x14
+    for (auto& c : candles_) {
+        if (!c.intact) { if (c.crumble >= 0.0f) c.crumble += dt; else if (c.up) c.crumble = 0.0f; c.up = false; continue; }
+        c.crumble = -1.0f;
+        const float y = c.y + 22.0f;
+        if (c.up) {
+            c.rise += dt;
+            if (!c.list2 && (std::fabs(c.x - camX_ - curViewW() * 0.5f) > curViewW() * 0.5f + 128.0f || y < camY_ - 96.0f || y > camY_ + VIEW_H + 96.0f)) { c.up = false; c.hp = 5; }
+            continue;
+        }
+        if (player_.dying) continue;
+        const bool near = std::fabs(player_.x - c.x) <= 240.0f && std::fabs(player_.y - y) <= 64.0f;
+        if (c.trigger != 0 && !(near && (c.trigger == 192 ? player_.crouching : c.trigger == 64 ? lash : true))) continue;
+        c.up = true; c.rise = 0.0f;
+        if (std::fabs(c.x - camX_ - curViewW() * 0.5f) <= curViewW() * 0.5f + 32.0f) audio_.playSfx(SfxId::SSG_29);
+    }
+}
+
+// The parts of anim 0x1CF3: eight lines come out with every tick; broken, three pictures of rubble, three ticks each.
+void Game::renderStatue(const Candle& c) {
+    const SpriteBank& bk = assets_.page2;
+    if (bk.frames.size() < 66) return;
+    const int sx = (int)std::lround(c.x) - viewX_, base = HUD_H + (int)std::lround(c.y) + 22 - viewY_;
+    if (sx < -48 || sx > curViewW() + 48) return;
+    auto part = [&](int f, int dy) { bk.draw(r_, westernMode_, f, sx - bk.frames[f].ax, base + dy - bk.frames[f].h + 1); };
+    if (!c.intact) {
+        const int k = c.crumble < 0.0f ? 3 : (int)(c.crumble / (3.0f * kW1Tick));
+        if (k < 3) part(58 + k, 0);
+        return;
+    }
+    if (!c.up) return;
+    static const int kPart[6][2] = { { 57, -37 }, { 61, -29 }, { 62, -21 }, { 63, -13 }, { 64, -5 }, { 65, 0 } };
+    const int down = 45 - std::min(45, (int)(c.rise / kW1Tick * 8.0f) + 1);
+    SDL_Rect old; SDL_RenderGetClipRect(r_, &old);
+    const bool had = SDL_RenderIsClipEnabled(r_) == SDL_TRUE;
+    const SDL_Rect above{ sx - 32, base - 63, 64, 64 }; SDL_Rect cut = above;
+    if (down && had && !SDL_IntersectRect(&above, &old, &cut)) return;
+    if (down) SDL_RenderSetClipRect(r_, &cut);
+    for (const auto& p : kPart) part(p[0], p[1] + down);
+    if (down) SDL_RenderSetClipRect(r_, had ? &old : nullptr);
+}
+
 void Game::candleBreakFx(const Candle& c) {
     if (!useConsoleFx()) return;
+    if (statues_) {   // wings and head fly off, the foot falls apart where it stands
+        const SpriteBank& bk = assets_.page2;
+        static const int kOff[3][2] = { { 57, -37 }, { 61, -29 }, { 62, -21 } };
+        for (const auto& p : kOff) if (p[0] < (int)bk.frames.size())
+            shatterCel(bk, p[0], c.x - bk.frames[p[0]].ax, c.y + 22.0f + p[1] - bk.frames[p[0]].h + 1.0f, c.x, c.y + 10.0f, 4, 70.0f, 16, 0.0f);
+        return;
+    }
     const bool brazier = ((&c - candles_.data()) & 1) == 1;          // as renderCandles draws it
     const int cell = (brazier ? 6 : 0) * 32, split = 16, n = brazier ? 2 : 1;
     const float away = c.x >= player_.x ? 1.0f : -1.0f;
@@ -22140,7 +22506,7 @@ void Game::renderWyvern() {
         if (w.flashCol == 1) { hg = 90; hb = 90; }
         else if (w.flashCol == 11) { hr = 150; hg = 220; }
         struct Turn { ~Turn() { SpriteBank::negative = false; } } turn;
-        SpriteBank::negative = w.phase == 1 && hitNegative(w.invul) && B.negWest;
+        SpriteBank::negative = w.phase == 1 && hitNegative(w.invul) && B.canTurn(westernMode_);
         const uint8_t* wh = w.flashCol == 0 && !SpriteBank::negative ? hitColour(w.invul) : nullptr;
         if (wh) hr = 1;   // the mark of the struck head for the two painters below
         auto parts = [&](auto&& put) {
@@ -22273,6 +22639,31 @@ void Game::renderWyvern() {
     }
 }
 
+// The window of every talk over a place where people stand: at most two faces, the one who is silent dark. speaks: 1 left, 2 right, 0 nobody.
+void Game::drawWords(int ox, int top, const std::string& txt, const std::string& name, DualTexture* left, DualTexture* right, int speaks, int chars) {
+    VisualScene::drawFrame(r_, ox + 22, top, SCREEN_W - 44, 84, westernMode_, 238);
+    auto portrait = [&](DualTexture* d, int x, bool active) {
+        if (!d || !d->tex(westernMode_)) return;
+        SDL_Texture* t = d->tex(westernMode_);
+        const uint8_t m = active ? 255 : 120;
+        SDL_SetTextureColorMod(t, m, m, m);
+        SDL_Rect dst{ ox + x, top - 8, d->w, d->h };
+        SDL_RenderCopy(r_, t, nullptr, &dst);
+        SDL_SetTextureColorMod(t, 255, 255, 255);
+    };
+    int tx = 32, tw = SCREEN_W - 68;
+    const bool faces = left && left->tex(westernMode_);
+    if (faces) {
+        portrait(left, 14, speaks == 1);
+        portrait(right, SCREEN_W - 110, speaks == 2);
+        tx = 122; tw = right ? 396 : SCREEN_W - 22 - 122 - 10;
+    }
+    assets_.font.drawText(r_, name, ox + tx, top + 4, {255, 208, 92, 255}, 1, false);
+    assets_.font.drawWrapped(r_, txt, ox + tx, top + 24, tw, {242, 240, 250, 255}, 1, 16, chars);
+    if (chars >= BitmapFont::utf8Length(txt))
+        VisualScene::drawNextIcon(r_, ox + (faces && right ? SCREEN_W - 122 : SCREEN_W - 40), top + 70, westernMode_);
+}
+
 void Game::renderWyvernOverlay() {
     const WyvernFight& w = wf_;
     int vw = curViewW();
@@ -22311,28 +22702,8 @@ void Game::renderWyvernOverlay() {
         const bool narr = spk[0] == 0;
         DualTexture* pL = assets_.getCutsceneTex(r_, assetDir_, "portraits/rusty_neutral");      // one face for each person, whatever is said
         DualTexture* pR = other.empty() ? nullptr : assets_.getCutsceneTex(r_, assetDir_, "portraits/" + other);
-        const bool havePortraits = pL && pL->tex(westernMode_);
         if (twoScreens()) { renderWordsSmall(txt, spk, pL, pR, rustySpk, narr); return; }
-        VisualScene::drawFrame(r_, ox + 22, top, SCREEN_W - 44, 84, westernMode_, 238);
-        auto portrait = [&](DualTexture* d, int x, bool active) {
-            if (!d || !d->tex(westernMode_)) return;
-            SDL_Texture* t = d->tex(westernMode_);
-            const uint8_t m = active ? 255 : 120;
-            SDL_SetTextureColorMod(t, m, m, m);
-            SDL_Rect dst{ ox + x, top - 8, d->w, d->h };
-            SDL_RenderCopy(r_, t, nullptr, &dst);
-            SDL_SetTextureColorMod(t, 255, 255, 255);
-        };
-        int tx = 32, tw = SCREEN_W - 68;
-        if (havePortraits) {
-            portrait(pL, 14, rustySpk && !narr);
-            portrait(pR, SCREEN_W - 110, !rustySpk && !narr);
-            tx = 122; tw = pR ? 396 : SCREEN_W - 22 - 122 - 10;
-        }
-        assets_.font.drawText(r_, spk, ox + tx, top + 4, {255, 208, 92, 255}, 1, false);
-        assets_.font.drawWrapped(r_, txt, ox + tx, top + 24, tw, {242, 240, 250, 255}, 1, 16, (int)w.dlgChars);
-        if ((int)w.dlgChars >= BitmapFont::utf8Length(txt))
-            VisualScene::drawNextIcon(r_, ox + (havePortraits && pR ? SCREEN_W - 122 : SCREEN_W - 40), top + 70, westernMode_);
+        drawWords(ox, top, txt, spk, pL, pR, narr ? 0 : rustySpk ? 1 : 2, (int)w.dlgChars);
     }
     // palette fade around the CLEAR1 load (STORY1 0x99E)
     if (w.phase == 5) {
@@ -22688,6 +23059,7 @@ void Game::reopenBehindRusty() {
 
 void Game::reloadAfterDeath() {
     const int stage = currentStage_;
+    guest_.purse.life = 0;
     std::vector<uint8_t> tiles = assets_.bg1Map.tiles, flags = assets_.bg1Map.flags;
     std::vector<uint16_t> sky = assets_.bg1SkyMask;
     std::vector<bool> doorOpen, crateUp;
@@ -22807,4 +23179,7 @@ void Game::shatterWyvern() {
 #include "boss_extras_play.h"
 #include "downfall_play.h"
 #include "last_soul_play.h"
+#include "guest_play.h"
+#include "guest_show_play.h"
+#include "heroine_play.h"
 #include "two_screens.h"

@@ -22,6 +22,8 @@
 #include <cstdlib>
 #include <algorithm>
 #include <functional>
+#include "heroine.h"
+#include "guest.h"
 #include <string>
 #include <vector>
 
@@ -34,6 +36,7 @@ enum class GameState {
     BOOT_NIGHTWICK,
     BOOT_WESTGATE,
     OPENING,
+    SHOW,              // a scene that the programs of another game play by themselves (guest_show.h)
     TITLE,
     SOUND_TEST,
     INTRO,
@@ -44,6 +47,7 @@ enum class GameState {
     OUTRO_VS2,
     CUTSCENE,
     GAME_OVER,
+    HEROINE,      // another game: who plays, see heroine_play.h
     JOURNAL,      // Rusty's journal, see journal.h
     SCENE,        // a small scene between the rounds, see scene_play.h
     VISUAL        // VISUAL.COM scene replayed from its bytecode (VS2..VS6), see visual_scene.h
@@ -116,6 +120,7 @@ struct MenuItem {
     std::function<void()> activate;          // confirm; without it confirm acts as change(+1)
     std::function<std::string()> help;       // one line under the panel
     bool gapBefore = false;
+    bool off = false;                        // grey, cannot be changed: the game has nothing of the kind
     std::function<float()> bar;              // 0..1: a slider before the value
 };
 struct MenuPage {
@@ -246,6 +251,7 @@ struct SaveSlot {
     uint32_t doorsOpen = 0, candlesTaken = 0;   // bit = place in the stage file
     // the rules this game is played by (diff -1: a save from before they were kept) and when it was made
     int diff = -1, preset = 0, cp = 1, respawn = 0, phys = 0;
+    Guest::Purse purse;                         // another game: hearts, MP and the bomb
     long long when = 0;
 };
 
@@ -289,6 +295,9 @@ struct SubmapWarp {
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     int nextMap = 0;
 };
+
+// Ways between maps given by hand in the .cfg of a map (gate=): any number of them, some of them doors that wait for UP
+struct MapGate { float x0, y0, x1, y1; bool door; int map; float x, y, camX, camY; };      // x < 0: the start of that map
 
 struct BossTrigger {
     bool active = false;
@@ -335,6 +344,7 @@ struct Player {
     float whipDuration = 7.0f / 14.1f;   // JO 0x2AEC: counter 25FB runs 1..7, one per tick, then clears
     WhipDir whipDir = WhipDir::HORIZ;
     bool whipHitDealt = false;
+    bool airJumped = false;              // the second jump of a heroine who has one (heroine.h)
     int whipSerial = 0;                  // bumped per swing: an object is hit at most once per swing (kernel 0x4AC9: 5-tick invulnerability)
     float coyoteTimer = 0.0f;
     // PC-98 physics option (JO 0x2D46 / 0x346F / 0x2F5A): 2A0F speed, 25F3 air step, 2A11 fall speed (px per tick),
@@ -617,6 +627,9 @@ struct Candle {
     bool placed = false;              // its spawn entry holds an object slot (PC-98 physics)
     int8_t oSlot = -1;        // PC-98 physics: its place 0..23 in JO's object table
     bool list2 = false;               // the original keeps it in the second spawn list (tools/re/candle_lists.py)
+    int trigger = 128;                // option statues: what calls it up, 0 / 64 / 128 / 192 (tools/re/candle_triggers.py)
+    bool up = false;                  // the statue has come out of the ground
+    float rise = 0.0f, crumble = -1.0f;   // seconds since then; since it was broken (-1: whole)
 };
 
 struct Pickup {
@@ -689,6 +702,8 @@ public:
     void mapStateForTest(int frame) const;   // test: how many map tiles differ from the file, gate / collapse flags
 
     bool shouldQuit() const { return quit_; }
+    void changeGame(const std::string& id) { swapTo_ = id; swap_ = quit_ = true; }
+    const std::string* otherGame() const { return swap_ ? &swapTo_ : nullptr; }   // chosen in the menu: main.cpp starts the program again with it
 
     // Automated visual verification helpers
     void killAllForTest();
@@ -704,6 +719,8 @@ public:
     void startEndingForTest();
     void setCutscenePageForTest(int p) { cutscenePage_ = p; introCharTimer_ = 1000.0f; }
     void setStateForTest(GameState s);
+    bool startShow(const std::string& name);      // "OP" or "ED" of another game (guest_show_play.h); false: it has none
+    void chooseHeroine();                 // another game: its new game begins here (heroine_play.h)
     GameState stateForTest() const { return state_; }
     void loadStageForTest(int stageNum) { loadStage(stageNum, false); state_ = GameState::PLAYING; }
     void setDisplayModeForTest(int m) { displayMode_ = m == 2 ? 2 : 3; syncUltraHiRezAssets(); }
@@ -918,6 +935,60 @@ private:
     void renderGardenPlates();
     void resetStage1();
     void loadStage(int stageNum, bool atBossCheckpoint = false);
+    Guest guest_;                         // the enemies of another game, running their own programs (guest_play.h)
+    float guestAcc_ = 0.0f;
+    Guest::Blow guestBlow_{};
+    void loadGuest();
+    std::vector<Heroine> girls_;          // who can play in Rusty's place (heroine_play.h)
+    float girlStill_ = 0.0f;
+    const Heroine* girl() const;          // null: Rusty herself
+    void loadGirl();
+    bool crawls() const { return guest_.on; }            // maps made for walking crouched
+    bool lowCeiling() const;
+    bool secondJump();
+    int girlTick() const; SDL_Rect girlBlow() const; int girlCel() const;
+    void renderGirl();
+    float magicT_ = -1.0f; int magicTick_ = -1;          // her first bomb at work, seconds; -1: none
+    struct MagicBall { float x, y; int size, wait; bool live; } magicFall_[7]{};
+    bool girlCasts() const; bool castGirlMagic(); void updateGirlMagic(float dt); void girlMagicBlows(std::vector<Guest::Blow>& blows) const; bool renderGirlMagic();
+    struct Fairy { bool on = false, less = false; int state = 0, n = 0, ang = 0x40, prey = -1, blow = -1; float x = 0, y = 0, wasX = 0, wasY = 0, trail[8][2] = {}; } fairy_;
+    void fairyTick(bool struck); void renderFairy();
+    void heroineKey(SDL_Keycode key, bool confirm); void renderHeroines();
+    bool renderGuestTitle();
+    SDL_Texture* selectArt_ = nullptr; SDL_Texture* titleArt_ = nullptr; SpriteBank selectBank_; int girlWas_ = 1; float guestCard_ = 0.0f;
+    int landPick_ = 9; bool landChoice_ = false;      // the second half of that screen: where she goes
+    bool landOpen(int n) const; int likelyLand() const; bool readyLand();
+    TrackId guestTrack() const;
+    void updateGuest(float dt);
+    struct GuestSolid { int obj; float x, y, hw, h; bool thin; };    // as drawn now: middle, lower edge; thin: one can jump through from below
+    std::vector<GuestSolid> guestSolids_;
+    int rideCol_ = -9999, rideApart_ = 0, rideViewX_ = 0; float rideCamX_ = 0.0f;      // she on what carries her, held to whole dots
+    float guestHoldX_ = 0.0f, guestHoldY_ = 0.0f;                                     // how far that is drawn from where it is
+    int guestRide_ = -1;                  // the object she stands on
+    void moveGuestSolids();
+    int guestSpring() const;
+    void renderGuest(int pass);
+    void drawWords(int ox, int top, const std::string& txt, const std::string& name, DualTexture* left, DualTexture* right, int speaks, int chars);
+    void drawPieces(const Guest& who, const SpriteBank* banks, int from, int to, float a, int pass, int vx, int vy, bool words = false);
+#include "guest_show.h"
+    void guestBomb();
+    void dropBombs();
+    void nextBomb();
+    bool rustyHere() const { return guest_.on && !girl(); }      // the guest in another game, with weapons of her own
+    SubWeapon rustyNext() const;
+    void rustyFinds(int bomb);
+    void rustyItem(SubWeapon w, float cx, float cy);
+    void bombToast();
+    int guestMap(int stage, int phase) const;            // the map of the engine; 0: there is none
+    void guestCells();
+    void guestGoes();                                    // the script sends her to another place
+    void updateGuestWon(float dt);
+    void holdGuestView(float dt);
+    bool guestUp_ = false;                               // UP was pressed since the last tick
+    bool guestWon_ = false; float guestWonT_ = 0.0f, guestWonAcc_ = 0.0f, guestCamX_ = -1.0f, guestCamY_ = -1.0f;
+    int guestBombCost() const;
+    void renderGuestHud();
+    void renderEndless(int x, int y);     // the sign for lives that never run out
     bool buildStage5Track();
     void resetStage5Ride(bool atBoss);
     void updateStage5Track(float dt);
@@ -1016,6 +1087,9 @@ private:
     void drawKeySprite(int suit, int x, int y, uint8_t alpha);
     void drawItem(int frame, float cx, float cy, float kx, float ky, double angle);
     void renderParallaxBackground();
+    bool openSky() const { return assets_.bg1SkyVar && (westernMode_ || farOn()); }      // the sky is cut out of the tiles
+    bool farOn() const { return !assets_.farPlanes.empty() && consoleFx_; }
+    void renderFarPlanes();
     void renderTilemap();
     void renderForegroundTiles();
     void renderStage5Cart();
@@ -1298,6 +1372,7 @@ private:
     bool westernMode_ = true;
     // F9, the dots of the game: 2 = PC-98 (a world of 200 lines, each twice as high as wide), 3 = Ultra-HiRez (West: the same view drawn
     // in 400 lines; Eastern has no such art and stays with 2).
+    bool artWest_ = true, artFine_ = true;              // has the game western pictures, and those of 400 lines? (haveLook)
     int displayMode_ = 3;
     bool debugOverlay_ = false;   // F10
     FrameStats stats_;
@@ -1334,7 +1409,10 @@ private:
     bool consoleFx_ = true;    // F7 toggle: SNES HDMA waves, PS1 affine scaling/rotation & particles!
     Lang lang_ = Lang::PL;
     bool crtScanlines_ = false;           // an option, off until the player wants it (T206)
-    bool quit_ = false;
+    bool quit_ = false, swap_ = false;
+    std::string swapTo_;
+    float stageLeft_ = -1.0f;                // left end of the picture on this map, from its stage file; -1: as always
+    float stageLeft() const { return stageLeft_ >= 0.0f ? stageLeft_ : currentStage_ == 1 && !origCamForTest_ ? 384.0f : 0.0f; }   // RUSTY_ORIGCAM: JO's scroll starts at 0
 
     int menuCursor_ = 0;
     // New Game setup (port, not in the original): a preset sets the switches below it; any switch can then be changed.
@@ -1351,6 +1429,7 @@ private:
     bool menuHandleKey(SDL_Keycode key, bool isConfirm);
     void renderMenu(int centreX, int y, int width, bool anchorBottom, bool centreV = false);
     MenuPage buildTitleMenu();
+    MenuPage buildGamesPage();
     MenuPage buildPauseMenu();
     MenuPage buildBootMenu();
     MenuPage buildNewGameMenu();
@@ -1361,6 +1440,8 @@ private:
     // Video / audio presets (port options): a preset on top sets the switches under it; any switch can then be
     // changed on its own (e.g. CD music with S-DSP effects) and the preset shows CUSTOM.
     void addVideoItems(MenuPage& pg);
+    void fitLook();                                      // never a look the game has no pictures for
+    const char* noData() const { return lang_ == Lang::PL ? "TA GRA NIE MA JESZCZE TYCH ZASOBÓW" : "THIS GAME HAS NO SUCH DATA YET"; }
     void addAudioItems(MenuPage& pg);
     int videoPreset() const;          // 0 PC-98 classic, 1 West '94, 2 modern, -1 custom
     void applyVideoPreset(int p);
@@ -1371,6 +1452,7 @@ private:
     void watchWindow();
     bool watched_ = false;           // a real window, and the game is ready
     int windowScale_ = 0;             // 0 = as is, 1..4 = windowed size x the logical screen
+    bool firstTime_ = false;          // another game than Rusty, started for the first time
     int sfxModeCfg_ = 0;              // rusty_video.cfg value, given to the audio engine after init
     void applyWindowScale();
     GameState lastMusicState_ = GameState::BOOT_SETUP;   // syncMusic: the state it last ran for
@@ -1405,6 +1487,7 @@ private:
     bool pixelPerfect_ = false;               // option: whole-number scale, 400 lines as 400 lines in the 4:3 frame; off = the picture fills the screen
     bool liftEdges_ = true;                   // option, PC-98 physics: she walks over the edge between a lift and the floor; off = it stops her like a stair, as in 1993
     bool altVisual5_ = true;                  // West, option: "The Hero of Legend" for the last form of the Marquis; off = the song of his first form goes on, as in 1993
+    bool statues_ = false;                    // option: the hidden places of 1993 as statues that rise, in place of the torches
     bool spareKeys_ = false;                  // option: the second door of a kind opens even if its key went elsewhere (map 2)
     bool bossHpByLevel_ = true;               // West, option: the bosses' strength grows with the level; off = that of 1993
     int bossHp(int id, int of1993) const;
@@ -1706,7 +1789,7 @@ private:
     bool wyvernOn() const { return wf_.phase > 0; }
     bool wyvernLock() const { return wf_.phase >= 4 || soul_.on(); }
     // STORY API A 0x2B sets 2A31 (conveyor push + belt tile animation) on these port maps.
-    bool stageHasConveyors() const { return currentStage_ == 1 || currentStage_ == 2 || currentStage_ == 5 || currentStage_ == 12; }
+    bool stageHasConveyors() const { return guest_.on ? guest_.belts() : currentStage_ == 1 || currentStage_ == 2 || currentStage_ == 5 || currentStage_ == 12; }
     void startWyvernFight();
     void updateWyvern(float dt);
     void wyvernTick();
@@ -1772,7 +1855,9 @@ private:
     std::vector<uint16_t> collapsePrevSky_;   // frame shown before the last paste
     // STORYn sub-map change: PaletteFadeOut (API 0x20) -> LoadMap -> PaletteFadeIn (0x1F), 16 steps of 1 VSync each,
     // the game frozen meanwhile. F7 extra: SNES-style mosaic growing with the fade.
-    struct SubmapFade { int phase = 0; float t = 0.0f; int dst = 0; int keepHp = 0; bool white = false; } submapFade_;
+    struct SubmapFade { int phase = 0; float t = 0.0f; int dst = 0; int keepHp = 0; bool white = false; MapGate gate{ 0, 0, 0, 0, false, 0, -1, 0, 0, 0 }; } submapFade_;
+    std::vector<MapGate> gates_;
+    bool gateUp_ = true;                  // UP is still down from the last door
     float r10WhiteDelay_ = 0.0f;
     VisualScene visual_;
     TrackId visualMusic_ = TrackId::COUNT;   // COUNT: the scene keeps the music that is playing
@@ -1804,6 +1889,8 @@ private:
     void bossOmenFx();
     void candleBreakSfx(const Candle& c);
     void updateMachineSfx();
+    void updateStatues(float dt);
+    void renderStatue(const Candle& c);
     void updateSteps();
     enum class Ground { STONE, PLATE, BELT, LEATHER, HALL, WET, GRASS, GRAVEL, WOOD, CARPET };
     Ground groundUnder() const;
@@ -1840,6 +1927,7 @@ private:
     bool collapseRubble_ = false;            // the rubble of this fall rolls already
     void updateMapCollapse(float dt);
     void renderCollapseFade();
+    SDL_Texture* lowCell(uint8_t tid, uint16_t sky, SDL_Rect& src) const;       // the 200-line picture of a still cell and its place on the sheet; null: nothing to draw
     void drawMapCell(uint8_t tid, uint16_t sky, int dx, int dy, uint8_t alpha = 255, int bandY = 0, int bandH = 16, int uhrCell = -1);
     void spawnCollapseBurst(const std::vector<uint8_t>& oldTiles);
     SDL_Texture* softDot_ = nullptr;
